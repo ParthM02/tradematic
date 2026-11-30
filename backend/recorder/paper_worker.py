@@ -408,7 +408,7 @@ def _run(events, lost, stop, interval, capital):
                 break
             started_event = time.monotonic()
             try:
-                engine.process(*event)
+                engine.process_with_batch(event, store.commit_batch)
             except (DatabaseError, AssignmentChanged, LedgerChanged) as exc:
                 engine.pause()
                 engine.ledger_online = False
@@ -416,6 +416,7 @@ def _run(events, lost, stop, interval, capital):
                 if isinstance(exc, (AssignmentChanged, LedgerChanged)):
                     needs_reload = True
                     next_poll = time.monotonic()
+                    break
                 else:
                     offline_at = offline_at or time.time()
             except Exception as exc:  # noqa: BLE001 - any uncertain ledger/feed state pauses paper execution.
