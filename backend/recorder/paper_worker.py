@@ -2,11 +2,32 @@
 
 import heapq
 import itertools
+import logging
 import os
 import queue
 import re
 import threading
 import time
+
+log = logging.getLogger("recorder.paper")
+
+PAPER_ERRORS = {
+    "Out-of-order feed update; paper execution paused.",
+    "Webull reported dropped data; paper execution paused.",
+    "Contract metadata changed; paper execution paused.",
+    "Paper settlement unavailable; review required.",
+    "Paper indicator history capacity exceeded.",
+}
+
+
+def processing_error(exc):
+    """Report known safe messages without exposing data or database credentials."""
+    message = str(exc)
+    return (
+        message
+        if isinstance(exc, ValueError) and message in PAPER_ERRORS
+        else (f"Unexpected paper processing error ({type(exc).__name__}).")
+    )
 
 
 def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
@@ -15,7 +36,8 @@ def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
     try:
         with runner_lock(lock_path):
             _run(events, lost, stop, interval, capital)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        log.error("Paper worker stopped during startup (%s).", type(exc).__name__)
         lost.set()
 
 
@@ -34,6 +56,7 @@ def _run(events, lost, stop, interval, capital):
     from frontend.strategy_store import validate_version
 
     if connection.vendor != "postgresql":
+        log.error("Paper worker requires a PostgreSQL DATABASE_URL.")
         lost.set()
         return
     store = PaperStore(capital)
@@ -41,6 +64,7 @@ def _run(events, lost, stop, interval, capital):
     next_poll = 0.0
     loss_reported = False
     offline_at = None
+    failure_reason = "Paper feed handoff failed; inspect recorder logs."
     reordered = []
     sequence = itertools.count()
 
@@ -64,6 +88,7 @@ def _run(events, lost, stop, interval, capital):
                             ("settlements", "kalshi", "settlement", market, time.time_ns())
                         )
                 except queue.Full:
+                    log.error("Paper settlement recovery queue is full.")
                     lost.set()
                     break
                 except Exception:  # noqa: BLE001, S112 - retry without logging sensitive request details.
@@ -109,7 +134,7 @@ def _run(events, lost, stop, interval, capital):
                     if lost.is_set():
                         status, reason = (
                             "error",
-                            "Paper feed lost updates; restart and review the ledger.",
+                            failure_reason,
                         )
                         version = None
                     elif assignment and assignment.enabled:
@@ -149,7 +174,7 @@ def _run(events, lost, stop, interval, capital):
                         pk=1, observed_generation=engine.generation
                     ).update(
                         state="error",
-                        reason="Paper feed lost updates; restart and review the ledger.",
+                        reason=failure_reason,
                     )
                     connection.close()
                     loss_reported = bool(changed)
@@ -159,6 +184,8 @@ def _run(events, lost, stop, interval, capital):
             event = events.get(timeout=min(0.05, max(0.01, next_poll - time.monotonic())))
             heapq.heappush(reordered, (event[4], next(sequence), event))
             if len(reordered) > 10000:
+                failure_reason = "Paper event reorder buffer filled; review and restart the worker."
+                log.error("%s", failure_reason)
                 lost.set()
                 reordered.clear()
         except queue.Empty:
@@ -171,6 +198,10 @@ def _run(events, lost, stop, interval, capital):
                 # Never make paper decisions using a delayed backlog as though it were live.
                 engine.pause()
                 engine.ledger_online = False
+                failure_reason = (
+                    "Paper feed backlog exceeded two seconds; review and restart the worker."
+                )
+                log.error("%s", failure_reason)
                 lost.set()
                 break
             try:
@@ -183,8 +214,10 @@ def _run(events, lost, stop, interval, capital):
                     next_poll = time.monotonic()
                 else:
                     offline_at = offline_at or time.time()
-            except Exception:  # noqa: BLE001 - any uncertain ledger/feed state pauses paper execution.
+            except Exception as exc:  # noqa: BLE001 - any uncertain ledger/feed state pauses paper execution.
                 engine.pause()
                 engine.ledger_online = False
+                failure_reason = processing_error(exc)
+                log.error("%s Stream: %s; event: %s.", failure_reason, event[0], event[2])
                 lost.set()
                 connection.close()

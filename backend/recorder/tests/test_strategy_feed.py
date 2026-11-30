@@ -5,6 +5,7 @@ import pytest
 
 from backend.recorder.paper_lock import runner_lock
 from backend.recorder.paper_strategy import PaperEngine, initial_state
+from backend.recorder.paper_worker import processing_error
 from backend.recorder.records import iter_records
 from backend.recorder.strategy_feed import StrategyFeed, StrategyWriter
 from backend.recorder.writer import RecordWriter, hour_path
@@ -39,6 +40,15 @@ def test_unrelated_records_do_not_consume_strategy_queue():
     assert len(recorder.records) == 2
     assert output.empty()
     assert not lost.is_set()
+
+
+def test_paper_errors_report_known_causes_without_exposing_unknown_details():
+    assert processing_error(ValueError("Out-of-order feed update; paper execution paused.")) == (
+        "Out-of-order feed update; paper execution paused."
+    )
+    assert processing_error(ValueError("sensitive payload")) == (
+        "Unexpected paper processing error (ValueError)."
+    )
 
 
 def test_one_local_runner_at_a_time(tmp_path):
