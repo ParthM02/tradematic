@@ -12,7 +12,7 @@ from django.utils import timezone
 from backend.strategy_runner import main, poll_once
 from backend.recorder.paper_store import AssignmentChanged, LedgerChanged, PaperStore
 from backend.recorder.paper_worker import poll_unchanged
-from frontend.models import Assignment, PaperAccount, RunnerStatus, SavedStrategyVersion
+from frontend.models import Assignment, PaperAccount, PaperEvent, RunnerStatus, SavedStrategyVersion
 from frontend.strategy_language import compile_strategy
 from frontend.strategy_runtime import validate_artifact
 
@@ -99,7 +99,10 @@ class StrategyWorkflowTests(TestCase):
              **({"outcome": "yes", "cost": "0.61", "fill_price": 0.6, "filled_at": 1001 + i} if i == 26 else {})}
             for i in range(27)
         ]
-        PaperAccount.objects.create(state={"schema": 1, "orders": orders, "cash": "100"})
+        orders[0].update(status="filled", quantity=3, fill_price=0.5)
+        PaperAccount.objects.create(
+            state={"schema": 1, "orders": orders, "cash": "100", "daily_halted": False}
+        )
         response = self.client.get("/api/paper/orders/")
         self.assertEqual(response.status_code, 200)
         page = response.json()
@@ -110,13 +113,82 @@ class StrategyWorkflowTests(TestCase):
         self.assertEqual(page["orders"][0]["strategy"], "Test strategy · v1")
         self.assertIsNone(page["orders"][1]["realized_pnl"])
         self.assertEqual(len(self.client.get("/api/paper/orders/?offset=25").json()["orders"]), 2)
+        summary = self.client.get("/api/runner/status/").json()["paper"]
+        self.assertEqual(summary["open_contracts"], 3)
+        self.assertEqual(summary["fills"], 2)
+        self.assertEqual(len(PaperAccount.objects.get().state["orders"]), 27)
         self.assertEqual(self.client.get("/api/paper/orders/?offset=-1").status_code, 400)
         self.assertEqual(self.client.get("/api/paper/orders/", REMOTE_ADDR="10.0.0.1").status_code, 403)
+
+    def test_clear_paper_history_resets_active_account_and_fences_stale_writes(self):
+        version = self.save()
+        self.assign(True, version["id"])
+        account = PaperAccount.objects.create(
+            state={
+                "schema": 1, "orders": [{"status": "filled"}, {"status": "pending"}],
+                "capital": "100", "cash": "87", "day": 1, "daily_start": "89", "daily_halted": True,
+            },
+            revision=8,
+        )
+        for kind in ("order", "fill", "settlement", "daily_loss"):
+            PaperEvent.objects.create(kind=kind, event_at=timezone.now(), data={})
+        endpoint = "/api/paper/orders/clear/"
+        self.assertEqual(self.client.get(endpoint).status_code, 405)
+        self.assertEqual(self.client.post(endpoint, REMOTE_ADDR="10.0.0.1").status_code, 403)
+        self.assertEqual(Client(enforce_csrf_checks=True).post(endpoint).status_code, 403)
+        self.assertEqual(self.client.post(endpoint).json(), {"cleared_orders": 2})
+        account.refresh_from_db()
+        self.assertEqual(account.revision, 9)
+        self.assertEqual(account.state["orders"], [])
+        self.assertEqual(account.state["cash"], "100")
+        self.assertFalse(account.state["daily_halted"])
+        self.assertIsNone(account.state["daily_start"])
+        self.assertFalse(PaperEvent.objects.exists())
+        assignment = Assignment.objects.get()
+        self.assertTrue(assignment.enabled)
+        self.assertEqual(assignment.generation, 1)
+        self.assertEqual(str(assignment.requested_version_id), version["id"])
+        stale_store = PaperStore("100")
+        stale_store.revision = 8
+        with self.assertRaises(LedgerChanged):
+            stale_store.commit(account.state, "risk_day", timezone.now().timestamp(), {}, None, 0)
 
     def test_paper_history_empty_and_malformed_state(self):
         self.assertEqual(self.client.get("/api/paper/orders/").json()["orders"], [])
         PaperAccount.objects.create(state={"schema": 1, "orders": [{"status": "settled"}]})
         self.assertEqual(self.client.get("/api/paper/orders/").status_code, 503)
+
+    def test_paper_portfolio_aggregates_positions_reserves_and_strategy_results(self):
+        first, second = self.save(), self.save()
+        PaperAccount.objects.create(state={
+            "cash": "97.21", "daily_halted": False,
+            "orders": [
+                {"status": "pending", "reserved": "0.61"},
+                {"status": "expired", "reserved": "0.81"},
+                {"ticker": "BTC", "side": "yes", "status": "filled", "quantity": 2,
+                 "cost": "1.02", "version_id": first["id"]},
+                {"ticker": "BTC", "side": "yes", "status": "filled", "quantity": 1,
+                 "cost": "0.63", "version_id": second["id"]},
+                {"ticker": "BTC", "side": "no", "status": "filled", "quantity": 1,
+                 "cost": "0.40", "version_id": first["id"]},
+                {"status": "settled", "side": "no", "outcome": "yes", "quantity": 1,
+                 "cost": "0.70", "version_id": first["id"]},
+            ],
+        })
+        paper = self.client.get("/api/runner/status/").json()["paper"]
+        portfolio = paper["portfolio"]
+        self.assertEqual(portfolio["available_cash"], "96.60")
+        self.assertEqual(portfolio["reserved_cash"], "0.61")
+        self.assertEqual(
+            [(row["side"], row["quantity"], row["cost_basis"], row["average_cost"])
+             for row in portfolio["positions"]],
+            [("no", 1, "0.40", "0.40"), ("yes", 3, "1.65", "0.55")],
+        )
+        self.assertEqual(portfolio["strategies"], [
+            {"strategy": "Test strategy · v1", "fills": 3, "settled": 1, "realized_pnl": "-0.70"},
+            {"strategy": "Test strategy · v2", "fills": 1, "settled": 0, "realized_pnl": "0"},
+        ])
+        self.assertEqual(paper["realized_pnl"], "-0.70")
 
     def test_save_load_activate_acknowledge_and_pause(self):
         first, second = self.save(), self.save()

@@ -3,6 +3,7 @@
   const message = document.getElementById('paper-history-message');
   const table = document.getElementById('paper-history-table');
   const more = document.getElementById('paper-history-more');
+  const clear = document.getElementById('paper-history-clear');
   let generation = 0, nextOffset = null, loading = false, shown = 0;
   const statuses = {pending: 'Pending', filled: 'Filled · open', settled: 'Settled', expired: 'Expired', unfilled: 'Unfilled'};
   function stamp(value) {
@@ -34,16 +35,20 @@
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Paper history is unavailable.');
     if (requestGeneration !== generation) return;
-    if (offset === 0) { rows.replaceChildren(); shown = 0; }
+    if (offset === 0) {
+      rows.replaceChildren();
+      shown = 0;
+      clear.disabled = !data.updated_at;
+    }
     for (const order of data.orders) { append(order); shown++; }
     nextOffset = data.next_offset;
     table.hidden = shown === 0;
     more.hidden = nextOffset === null;
-    message.textContent = shown ? `${shown} order${shown === 1 ? '' : 's'} shown · newest first` : 'No paper orders yet.';
+    message.textContent = shown ? `${shown} order${shown === 1 ? '' : 's'} shown · newest first` : 'No paper orders to show.';
   }
   async function refresh() {
     const requestGeneration = ++generation;
-    loading = true; more.disabled = true; message.textContent = 'Loading paper history…';
+    loading = true; more.disabled = true; clear.disabled = true; message.textContent = 'Loading paper history…';
     try { await fetchPage(0, requestGeneration); }
     catch (error) { if (requestGeneration === generation) { table.hidden = true; more.hidden = true; message.textContent = error.message; } }
     finally { if (requestGeneration === generation) { loading = false; more.disabled = false; } }
@@ -55,6 +60,31 @@
     try { await fetchPage(offset, requestGeneration); }
     catch (error) { if (requestGeneration === generation) message.textContent = error.message; }
     finally { if (requestGeneration === generation) { loading = false; more.disabled = false; } }
+  });
+  clear.addEventListener('click', async () => {
+    if (clear.disabled || loading) return;
+    if (!window.confirm('Reset the paper account? This permanently deletes all paper history, pending orders, and open positions from Neon and restores starting cash. An enabled strategy can start placing new paper orders immediately.')) return;
+    clear.disabled = true;
+    more.disabled = true;
+    loading = true;
+    message.textContent = 'Clearing paper history…';
+    try {
+      const form = document.getElementById('paper-history-confirmation');
+      const token = form.elements.namedItem('csrfmiddlewaretoken').value;
+      const response = await fetch('/api/paper/orders/clear/', {
+        method: 'POST',
+        headers: {'X-CSRFToken': token},
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not clear paper history.');
+      await Promise.all([refresh(), refreshRunnerStatus()]);
+    } catch (error) {
+      message.textContent = error.message;
+      clear.disabled = false;
+    } finally {
+      loading = false;
+      more.disabled = false;
+    }
   });
   document.getElementById('refresh-runner').addEventListener('click', refresh);
   refresh();

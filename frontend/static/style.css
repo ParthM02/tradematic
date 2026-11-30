@@ -17,3 +17,25 @@
 
 /* Paper order history */
 .paper-history-note{color:#9ba99e;font-size:13px;line-height:1.5;margin:0 0 16px}.paper-history-scroll{overflow-x:auto;margin-top:16px}.paper-history{width:100%;border-collapse:collapse;min-width:780px;text-align:left;font-size:13px}.paper-history th{font-size:10px;letter-spacing:.11em;color:#7f8b83;padding:12px 12px 12px 0;white-space:nowrap}.paper-history td{border-top:1px solid var(--line);padding:15px 12px 15px 0;vertical-align:top;color:#dce5dc}.paper-history td:nth-child(2){min-width:180px;overflow-wrap:anywhere}.paper-history td small{display:block;color:#858e89;margin-top:5px;font-size:11px;line-height:1.4}.paper-history-more{margin-top:18px}
+/* Dashboard summary cards */
+.dashboard-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:1050px){
+  .dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dashboard-metrics .metric:nth-child(even){border-right:0}
+  .dashboard-metrics .metric:not(:last-child){border-bottom:1px solid var(--line)}
+  .dashboard-metrics .metric:last-child{grid-column:1/-1}
+}
+
+.paper-portfolio{margin-bottom:20px;min-width:0}
+.portfolio-balances{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0 24px}
+.portfolio-balances div{border:1px solid var(--line);padding:14px}
+.portfolio-balances dt{color:#9ba99e;font-size:12px}
+.portfolio-balances dd{font-size:21px;font-variant-numeric:tabular-nums;margin:6px 0 0}
+.portfolio-breakdown{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.portfolio-breakdown h3{margin:0 0 8px}
+.portfolio-table-wrap{overflow-x:auto}
+.portfolio-table{min-width:0}
+.portfolio-table th,.portfolio-table td{white-space:nowrap}
+.portfolio-table td:nth-child(2){min-width:0}
+@media(max-width:1000px){.portfolio-breakdown{grid-template-columns:1fr}}
+@media(max-width:520px){.portfolio-balances{grid-template-columns:1fr;gap:8px}}

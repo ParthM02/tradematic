@@ -32,6 +32,15 @@ def processing_error(exc):
     )
 
 
+def ledger_error_details(exc, stage):
+    """Keep database failure diagnostics free of connection strings and query data."""
+    details = {"stage": stage, "error_type": type(exc).__name__}
+    sqlstate = getattr(exc.__cause__, "sqlstate", None)
+    if isinstance(sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", sqlstate):
+        details["sqlstate"] = sqlstate
+    return details
+
+
 def consume_startup_backlog(engine, event):
     """Discard stale startup ticks only when no paper order or position can be affected."""
     if any(order.get("status") in {"pending", "filled"} for order in engine.state["orders"]):
@@ -118,6 +127,7 @@ def _run(events, lost, stop, interval, capital):
     next_poll = 0.0
     loss_reported = False
     offline_at = None
+    ledger_error = None
     failure_reason = "Paper feed handoff failed; inspect recorder logs."
     reordered = []
     sequence = itertools.count()
@@ -232,11 +242,16 @@ def _run(events, lost, stop, interval, capital):
                         engine.state,
                         "feed_gap",
                         time.time(),
-                        {"reason": "database_unavailable", "start": offline_at},
+                        {
+                            "reason": "database_unavailable",
+                            "start": offline_at,
+                            **(ledger_error or {}),
+                        },
                         None,
                         None,
                     )
                     offline_at = None
+                    ledger_error = None
                 with transaction.atomic():
                     assignment = Assignment.objects.select_for_update().filter(pk=1).first()
                     generation = assignment.generation if assignment else 0
@@ -418,6 +433,12 @@ def _run(events, lost, stop, interval, capital):
                     next_poll = time.monotonic()
                     break
                 else:
+                    ledger_error = ledger_error_details(exc, "tick_ledger_write")
+                    log.warning(
+                        "Paper ledger write failed (%s, SQLSTATE %s); paper execution paused",
+                        ledger_error["error_type"],
+                        ledger_error.get("sqlstate", "unavailable"),
+                    )
                     offline_at = offline_at or time.time()
             except Exception as exc:  # noqa: BLE001 - any uncertain ledger/feed state pauses paper execution.
                 engine.pause()

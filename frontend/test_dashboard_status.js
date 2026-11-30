@@ -3,19 +3,68 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-async function render(data) {
+async function render(data, fetchStatus = async () => ({ok:true, json:async () => data})) {
   const template = fs.readFileSync('frontend/templates/dashboard.html', 'utf8');
   const script = template.split('<script>')[1].split('</script>')[0];
   const elements = {};
-  const document = {getElementById(id) {return elements[id] ||= {textContent:'', disabled:false, addEventListener(name, fn) {this[name] = fn;}};}};
+  function element() {
+    return {
+      children: [], textContent:'', disabled:false,
+      addEventListener(name, fn) {this[name] = fn;},
+      append(value) {this.children.push(value);},
+      replaceChildren() {this.children = [];},
+    };
+  }
+  const document = {getElementById(id) {return elements[id] ||= element();}, createElement: element};
   vm.runInNewContext(script, {
     document,
-    fetch: async () => ({ok:true, json:async () => data}),
+    fetch: fetchStatus,
     setInterval() {},
   });
   await new Promise(resolve => setImmediate(resolve));
   return elements;
 }
+
+test('portfolio displays available cash, position cost and realized strategy results', async () => {
+  const nodes = await render({database:'postgresql', paper:{
+    cash:'97.21', realized_pnl:'-0.70', fills:3, open_contracts:2,
+    portfolio:{
+      reserved_cash:'0.61', available_cash:'96.60',
+      positions:[{ticker:'BTC', side:'yes', quantity:2, average_cost:'0.51', cost_basis:'1.02'}],
+      strategies:[{strategy:'Test · v1', fills:3, settled:1, realized_pnl:'-0.70'}],
+    },
+  }});
+  assert.equal(nodes['paper-portfolio-data'].hidden, false);
+  assert.equal(nodes['portfolio-available'].textContent, '$96.60');
+  assert.deepEqual(nodes['portfolio-positions'].children[0].children.map(cell => cell.textContent),
+    ['BTC', 'YES', 2, '51.00¢', '$1.02']);
+  assert.equal(nodes['portfolio-strategies'].children[0].children[3].textContent, '-$0.70');
+});
+
+test('dashboard pause posts the request and waits for the Pi to confirm its generation', async () => {
+  let requested = {enabled:true, generation:3, name:'Test', version:1};
+  let reported = {state:'loaded', generation:3, name:'Test', version:1};
+  let writes = 0;
+  const nodes = await render(null, async (url, options) => {
+    if (url === '/api/strategy/assignment/') {
+      writes++;
+      assert.equal(options.method, 'POST');
+      assert.equal(options.headers['X-CSRFToken'], 'token');
+      assert.deepEqual(JSON.parse(options.body), {enabled:false});
+      requested = {enabled:false, generation:4};
+    }
+    return {ok:true, json:async () => ({database:'postgresql', requested, reported})};
+  });
+  nodes['paper-history-confirmation'] = {elements:{namedItem: () => ({value:'token'})}};
+  await nodes['pause-dashboard-strategy'].click();
+  await nodes['pause-dashboard-strategy'].click();
+  assert.equal(writes, 1);
+  assert.equal(nodes['pause-dashboard-strategy'].disabled, true);
+  assert.match(nodes['pause-strategy-feedback'].textContent, /awaiting Pi confirmation/);
+  reported = {state:'paused', generation:4};
+  await nodes['refresh-runner'].click();
+  assert.equal(nodes['pause-strategy-feedback'].textContent, 'Pause confirmed by Pi');
+});
 
 test('failed validation is not presented as confirmation', async () => {
   const nodes = await render({database:'postgresql', requested:{enabled:true, generation:1, name:'Test', version:1}, reported:{state:'error', generation:1}});

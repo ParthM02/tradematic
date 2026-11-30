@@ -8,7 +8,7 @@
     </div>
     <div class="badge"><i></i> <span id="connection-badge">AWAITING CONNECTION</span></div>
   </div>
-  <div class="metrics">
+  <div class="metrics dashboard-metrics">
     <div class="metric">
       <label>DEVICE STATUS</label><strong id="device-metric">—</strong
       ><small>Based on the latest Pi poll</small>
@@ -18,14 +18,50 @@
       ><small>Settled paper contracts</small>
     </div>
     <div class="metric">
-      <label>PAPER FILLS</label><strong id="paper-fills">—</strong
-      ><small>Simulated, not live orders</small>
+      <label>PAPER FILLS</label><strong id="paper-fills">—</strong><small>Simulated fills in history</small>
+    </div>
+    <div class="metric">
+      <label>OPEN CONTRACTS</label><strong id="paper-open-contracts">—</strong><small>Filled, awaiting settlement</small>
     </div>
     <div class="metric">
       <label>LAST POLL</label><strong id="poll-metric">—</strong
       ><small>UTC</small>
     </div>
   </div>
+  <section class="panel paper-portfolio" aria-labelledby="paper-portfolio-title">
+    <div class="panel-head"><h2 id="paper-portfolio-title">Paper portfolio</h2></div>
+    <p id="paper-portfolio-message" role="status" class="muted">Loading portfolio…</p>
+    <div id="paper-portfolio-data" hidden>
+      <dl class="portfolio-balances">
+        <div><dt>Cash balance</dt><dd id="portfolio-cash">—</dd></div>
+        <div><dt>Reserved for pending orders</dt><dd id="portfolio-reserved">—</dd></div>
+        <div><dt>Available cash</dt><dd id="portfolio-available">—</dd></div>
+      </dl>
+      <div class="portfolio-breakdown">
+        <section>
+          <h3>Open positions</h3>
+          <p class="paper-history-note">Cost includes entry fees. Unrealized P&amp;L requires current quotes.</p>
+          <p id="portfolio-positions-empty" class="muted">No open positions.</p>
+          <div class="portfolio-table-wrap" id="portfolio-positions-table" hidden>
+            <table class="paper-history portfolio-table">
+              <thead><tr><th scope="col">Market</th><th scope="col">Side</th><th scope="col">Contracts</th><th scope="col">Avg. cost</th><th scope="col">Total cost</th></tr></thead>
+              <tbody id="portfolio-positions"></tbody>
+            </table>
+          </div>
+        </section>
+        <section>
+          <h3>Performance by strategy</h3>
+          <p id="portfolio-strategies-empty" class="muted">No fills recorded.</p>
+          <div class="portfolio-table-wrap" id="portfolio-strategies-table" hidden>
+            <table class="paper-history portfolio-table">
+              <thead><tr><th scope="col">Strategy version</th><th scope="col">Fills</th><th scope="col">Settled fills</th><th scope="col">Realized P&amp;L</th></tr></thead>
+              <tbody id="portfolio-strategies"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
   <div class="grid">
     <section class="panel big">
       <div class="panel-head">
@@ -33,7 +69,7 @@
           <div class="eyebrow">SIMULATED ORDERS</div>
           <h2>Paper trade history</h2>
         </div>
-        <span class="tag">PAPER ONLY</span>
+        <button type="button" class="quiet-button" id="paper-history-clear" disabled>Reset paper account</button>
       </div>
       <p class="paper-history-note">Orders are simulated. P&amp;L is shown after settlement and includes the paper entry fee.</p>
       <p id="paper-history-message" class="muted" role="status" aria-live="polite">Loading paper history…</p>
@@ -41,6 +77,7 @@
         <table class="paper-history"><thead><tr><th>SUBMITTED · UTC</th><th>CONTRACT / STRATEGY</th><th>ORDER</th><th>STATUS</th><th>FILL</th><th>RESULT</th><th>P&amp;L</th></tr></thead><tbody id="paper-history-rows"></tbody></table>
       </div>
       <button type="button" class="quiet-button paper-history-more" id="paper-history-more" hidden>Load more</button>
+      <form id="paper-history-confirmation" hidden>{% csrf_token %}</form>
     </section>
     <section class="panel">
       <div class="panel-head">
@@ -58,6 +95,10 @@
       </div>
       <div class="status-row">
         <span>Requested strategy</span><b id="requested-state">Checking…</b>
+      </div>
+      <div class="status-row">
+        <span id="pause-strategy-feedback" role="status"></span>
+        <button class="quiet-button" id="pause-dashboard-strategy" type="button" disabled>Pause strategy</button>
       </div>
       <div class="notice">
         ◈
@@ -78,10 +119,52 @@
   </div>
 </div>
 <script>
+const pauseStrategyButton = document.getElementById('pause-dashboard-strategy');
+const pauseStrategyFeedback = document.getElementById('pause-strategy-feedback');
+let pauseRequestInFlight = false;
+
+function renderPaperPortfolio(paper) {
+  const portfolio = paper?.portfolio;
+  const message = document.getElementById('paper-portfolio-message');
+  const details = document.getElementById('paper-portfolio-data');
+  details.hidden = !portfolio || !!portfolio.error;
+  message.hidden = !details.hidden;
+  message.textContent = portfolio?.error || paper?.error || 'No paper portfolio recorded yet.';
+  if (details.hidden) return;
+
+  const usd = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'});
+  document.getElementById('portfolio-cash').textContent = usd.format(paper.cash);
+  document.getElementById('portfolio-reserved').textContent = usd.format(portfolio.reserved_cash);
+  document.getElementById('portfolio-available').textContent = usd.format(portfolio.available_cash);
+  function renderTable(id, entries, values) {
+    const rows = document.getElementById(id);
+    rows.replaceChildren();
+    document.getElementById(id + '-empty').hidden = entries.length > 0;
+    document.getElementById(id + '-table').hidden = entries.length === 0;
+    for (const entry of entries) {
+      const row = document.createElement('tr');
+      for (const value of values(entry)) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      rows.append(row);
+    }
+  }
+  renderTable('portfolio-positions', portfolio.positions, position => [
+    position.ticker, position.side.toUpperCase(), position.quantity,
+    `${(Number(position.average_cost) * 100).toFixed(2)}¢`, usd.format(position.cost_basis)
+  ]);
+  renderTable('portfolio-strategies', portfolio.strategies, strategy => [
+    strategy.strategy, strategy.fills, strategy.settled, usd.format(strategy.realized_pnl)
+  ]);
+}
+
 async function refreshRunnerStatus() {
   const database = document.getElementById('database-state');
   const button = document.getElementById('refresh-runner');
-  if (button.disabled) return;
+  if (button.disabled || pauseRequestInFlight) return;
+  pauseStrategyButton.disabled = true;
   button.disabled = true;
   button.textContent = 'Refreshing…';
   try {
@@ -95,6 +178,11 @@ async function refreshRunnerStatus() {
     const matched = sameGeneration && (data.requested.enabled
       ? data.reported.state === 'loaded' && data.requested.name === data.reported.name && data.requested.version === data.reported.version
       : data.reported.state === 'paused');
+    if (data.requested?.enabled === false) {
+      pauseStrategyFeedback.textContent = matched ? 'Pause confirmed by Pi' : 'Pause requested · awaiting Pi confirmation';
+    } else {
+      pauseStrategyFeedback.textContent = '';
+    }
     document.getElementById('connection-badge').textContent = matched && data.requested.enabled ? 'STRATEGY LOADED' : 'AWAITING CONNECTION';
     document.getElementById('device-metric').textContent = data.reported?.state || '—';
     document.getElementById('poll-metric').textContent = data.reported?.last_poll ? new Date(data.reported.last_poll).toISOString().slice(11, 19) : '—';
@@ -102,9 +190,13 @@ async function refreshRunnerStatus() {
     if (data.paper && !data.paper.error) {
       document.getElementById('paper-pnl').textContent = `$${Number(data.paper.realized_pnl).toFixed(2)}`;
       document.getElementById('paper-fills').textContent = String(data.paper.fills);
+      document.getElementById('paper-open-contracts').textContent = data.paper.open_contracts ?? '—';
     }
+    renderPaperPortfolio(data.paper);
     document.getElementById('runner-message').textContent = data.reported?.last_poll ? `Last successful poll: ${data.reported.last_poll}. ${data.reported.reason || ''}` : 'No successful Pi poll recorded. Trading is not implemented.';
+    pauseStrategyButton.disabled = !data.requested?.enabled;
   } catch {
+    renderPaperPortfolio({error: 'Could not load the paper portfolio.'});
     database.textContent = 'Unavailable';
     document.getElementById('pi-state').textContent = 'Unknown';
     document.getElementById('requested-state').textContent = 'Unknown';
@@ -117,9 +209,36 @@ async function refreshRunnerStatus() {
     button.textContent = 'Refresh';
   }
 }
+pauseStrategyButton.addEventListener('click', async () => {
+  if (pauseStrategyButton.disabled || pauseRequestInFlight) return;
+  pauseRequestInFlight = true;
+  pauseStrategyButton.disabled = true;
+  pauseStrategyFeedback.textContent = 'Requesting pause…';
+  try {
+    const form = document.getElementById('paper-history-confirmation');
+    const token = form.elements.namedItem('csrfmiddlewaretoken').value;
+    const response = await fetch('/api/strategy/assignment/', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': token},
+      body: JSON.stringify({enabled: false}),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Could not request a pause.');
+    }
+  } catch (error) {
+    pauseStrategyFeedback.textContent = error.message;
+    pauseStrategyButton.disabled = false;
+    return;
+  } finally {
+    pauseRequestInFlight = false;
+  }
+  pauseStrategyFeedback.textContent = 'Pause requested · awaiting Pi confirmation';
+  await refreshRunnerStatus();
+});
 document.getElementById('refresh-runner').addEventListener('click', refreshRunnerStatus);
 refreshRunnerStatus();
 setInterval(refreshRunnerStatus, 900000);
 </script>
-<script src="/static/paper_history.js?v=1"></script>
+<script src="/static/paper_history.js?v=4"></script>
 {% endblock %}

@@ -19,5 +19,6 @@ urlpatterns = [
     path("api/strategy/assignment/", views.request_assignment, name="request_assignment"),
     path("api/runner/status/", views.runner_status, name="runner_status"),
     path("api/paper/orders/", views.paper_orders, name="paper_orders"),
+    path("api/paper/orders/clear/", views.clear_paper_history, name="clear_paper_history"),
     path("api/replay/", views.replay, name="replay"),
 ]

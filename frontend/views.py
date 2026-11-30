@@ -16,15 +16,18 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_http_methods
 
+from backend.recorder.paper_strategy import initial_state
 from frontend import easy_strategy, engine, script_replay, strategy_language
 from frontend import market_viewer as viewer
 from frontend.models import (
     Assignment,
     PaperAccount,
+    PaperEvent,
     RunnerStatus,
     SavedStrategy,
     SavedStrategyVersion,
 )
+from frontend.paper_portfolio import portfolio_snapshot
 from frontend.strategy_store import validate_version
 
 
@@ -190,6 +193,11 @@ def runner_status(request):
             settled = [o for o in orders if o["status"] == "settled"]
             realized = sum((Decimal(o["quantity"] if o["side"] == o["outcome"] else 0) - Decimal(o["cost"]) for o in settled), Decimal(0))
             summary = {"cash": str(Decimal(paper.state["cash"])), "realized_pnl": str(realized), "fills": sum(o["status"] in ("filled", "settled") for o in orders), "pending": sum(o["status"] == "pending" for o in orders), "daily_halted": bool(paper.state["daily_halted"]), "updated_at": paper.updated_at.isoformat()}
+            summary["open_contracts"] = sum(o["quantity"] for o in orders if o["status"] == "filled")
+            try:
+                summary["portfolio"] = portfolio_snapshot(paper.state)
+            except (TypeError, ValueError, KeyError, ArithmeticError):
+                summary["portfolio"] = {"error": "Portfolio details need review."}
         except (TypeError, ValueError, KeyError, InvalidOperation):
             summary = {"error": "Paper ledger needs review."}
     now = datetime.now(UTC)
@@ -319,6 +327,34 @@ def paper_orders(request):
         )
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, InvalidOperation):
         return JsonResponse({"error": "Paper history needs review."}, status=503)
+
+
+@require_http_methods(["POST"])
+@database_endpoint
+def clear_paper_history(request):
+    if not local_request(request):
+        return JsonResponse({"error": "Paper history can only be cleared locally."}, status=403)
+    with transaction.atomic():
+        account = PaperAccount.objects.select_for_update().filter(pk=1).first()
+        cleared_orders = 0
+        if account is not None:
+            try:
+                capital = Decimal(account.state["capital"])
+                if not capital.is_finite() or not 1 <= capital <= 10000000:
+                    raise ValueError
+            except (KeyError, TypeError, ValueError, InvalidOperation):
+                return JsonResponse(
+                    {"error": "Paper account starting cash needs review."}, status=409
+                )
+            orders = account.state.get("orders")
+            if isinstance(orders, list):
+                cleared_orders = len(orders)
+            account.state = initial_state(str(capital))
+            # A worker using the old account snapshot must reload before its next write.
+            account.revision += 1
+            account.save(update_fields=["state", "revision", "updated_at"])
+        PaperEvent.objects.all().delete()
+    return JsonResponse({"cleared_orders": cleared_orders})
 
 
 def replay(request):
