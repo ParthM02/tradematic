@@ -459,3 +459,523 @@ is a data-quality smoke capture, not a complete event stream or a historical
 fill simulator. It places no orders, requires no credentials, and exits after
 the requested duration or the contract's close. Persistent collection is a
 separate operational task; this command does not install a daemon or schedule.
+
+## 15-minute settlement replay
+
+```sh
+uv run python -m backend.research.settlement_replay \
+  --history backend/data \
+  --history backend/data/fresh_20260815_20260912 \
+  --recording backend/data/recorder \
+  --recording backend/data/pi_kaggle \
+  --output backend/research/artifacts/settlement_replay_100ms
+```
+
+The model estimates the probability of official BTC, ETH, and SOL settlement
+at 10, 5, and 2 minutes to close. It combines the contract midpoint with the
+Coinbase move from the minute before the contract opened, scaled by recent
+volatility and time remaining. The pre-open Coinbase bar's open/close average
+approximates the starting index level. A separate logistic model at each
+checkpoint is fit to settled Kalshi contracts that closed before July 1, 2026
+UTC. The replay compares this model with the raw midpoint and fitted
+midpoint-only and spot-only models. Direction is scored against the official
+Kalshi YES/NO result at the same eligible checkpoints for every model. An
+exact 50% forecast earns half credit. [Kalshi crypto settlement rules](https://help.kalshi.com/en/articles/13823838-crypto-markets)
+
+The first eligible signal per contract attempts to buy one YES or NO at a
+limit equal to the displayed ask and holds to settlement. An eligible signal
+requires an estimated profit of at least 2¢ per contract after the 2¢ opening
+fee and a spread of at most 5¢. Historical candle closes are quote proxies
+without depth. Tick decisions use completed Coinbase minutes and receive-time
+Webull books at most two seconds old. The tick replay assumes 100 ms from
+decision to execution and checks the latest received book for an ask at or
+below the limit and displayed size of at least one contract. The historical
+delay uses the next minute's close quote as a stress scenario. Both are
+simulated fills. [Webull event contract fees](https://www.webull.com/help/faq/11174-Event-Contract-Fees)
+
+The historical holdout includes 15,164 contracts with matched forecasts
+and 44,587 scored checkpoints. Directional accuracy was 81.72% for spot
+alone, 82.15% for the midpoint, and 82.21% for spot plus midpoint. The
+combined model lost 0.64¢ per historical displayed-quote fill after fees.
+The 100 ms tick replay produced nine combined-model fills on the laptop
+and six on the Pi, for a total loss of $1.28. Fourteen of those fills
+used the same book update at signal and simulated execution. The laptop
+capture includes the U.S. morning, and both recordings are exploratory.
+
+For later captures, reuse the same history and cutoff and pass the new
+converted Parquet directory via `--recording` with a new `--output` directory.
+`results.csv` reports fills, repeated-book fills, net and gross P&L, and
+historical seven-day block-bootstrap intervals. `forecasts.csv` compares
+directional accuracy and Brier scores on matched observations, with a
+breakdown by decision time. `decisions.parquet` records order attempts,
+prices, observed depth, outcomes, and fill status. `config.json` records
+the settings and fitted model coefficients.
+
+### Final-minute settlement experiment
+
+```sh
+uv run python -m backend.research.last_minute_replay \
+  --recording backend/data/recorder \
+  --recording backend/data/pi_kaggle \
+  --output backend/research/artifacts/last_minute_replay_100ms
+```
+
+This replay evaluates entries with 45, 30, and 15 seconds remaining. At each
+checkpoint it combines the observed portion of the final-minute Coinbase
+midpoint average with a flat projection from the current midpoint. The
+probability model compares that projection with the pre-open Coinbase average
+and allows for recent spot volatility and a fixed two-basis-point standard
+deviation for changes in the Coinbase-to-index basis. It gives equal weight
+to the spot estimate and the contract midpoint. The current-spot control uses
+the same blend and uncertainty but substitutes the current Coinbase midpoint
+for the projected average.
+
+Coinbase samples use receive times and a two-second freshness limit. The
+replay requires complete pre-open and observed final-minute sample windows.
+Both models use the same fee, entry threshold, and delayed limit fill rules
+as the earlier tick replay. `coverage.csv` shows how many contracts had
+usable spot data, two-sided quotes, or both at each checkpoint.
+
+The two local captures produced usable inputs for 17 contracts and seven
+simulated fills at 100 ms for the partial-average model. Six had a recorded
+settlement and gained 26¢ in total. All seven fills used the same book
+update at signal and simulated execution.
+
+## Hourly strike ladders
+
+```sh
+uv run python -m backend.research.hourly_ladder \
+  --history backend/data \
+  --recording backend/data/recorder \
+  --recording backend/data/pi_kaggle_refresh_20261119/parquet_hourly \
+  --output backend/research/artifacts/hourly_ladder_20261119
+```
+
+The hourly replay covers one-hour BTC, ETH, and SOL above-strike contracts
+at 30, 15, and 5 minutes to close. Each asset and expiry has one numeric
+settlement value. At each checkpoint the model fits a Student-t distribution
+to the remaining log price move from the last completed Coinbase minute to
+official settlement, normalized by recent volatility and time remaining.
+The probability above a strike is the distribution's right tail, which
+decreases as strikes rise. [Kalshi crypto settlement rules](https://help.kalshi.com/en/articles/13823838-crypto-markets)
+
+The market baseline projects observed midpoints onto a decreasing curve
+and fits a monotone probability calibration. A learned convex blend of
+the two curves uses the same market calibration. The distribution trains
+on expiries before July 10, 2026 UTC. Quote calibration and blend weights
+use July 10–23, and historical replay starts July 24. Forecast scores
+average within each asset and expiry before averaging across expiries.
+
+Each policy can attempt one entry per asset and expiry. It uses the first
+checkpoint with enough estimated edge and chooses the largest estimated
+edge across strikes at that time. The order buys one contract at a limit
+equal to the observed ask and holds to official settlement. Entries
+require 2¢ of estimated edge after the 2¢ opening fee, at most a 5¢ spread,
+and a YES midpoint between 10¢ and 90¢. The historical replay reports
+displayed-quote and next-minute limit scenarios. The recorder replay uses
+receive-time books, a 100 ms delay, and displayed depth of at least one
+contract. The minute and tick results are simulated quote-based fills.
+[Webull event contract fees](https://www.webull.com/help/faq/11174-Event-Contract-Fees)
+
+`forecasts.csv` reports direction accuracy and Brier score. Its 35–65¢
+segment restricts scoring to close calls on the same observations.
+`results.csv` reports P&L, fill counts, and historical block-bootstrap
+intervals. `decisions.parquet` contains the chosen strikes and
+`config.json` records the fitted parameters and input paths. Convert
+additional raw captures with `backend.recorder.convert` before passing
+their Parquet directories via `--recording`.
+
+## Execution checks and November strategy search
+
+The hourly Coinbase candidate buys one contract per asset and expiry at most. It
+evaluates the 30-, 15-, and 5-minute checkpoints in order. A Student-t model
+of the remaining price move gives a settlement probability for every strike.
+The policy buys the side with the largest qualifying edge at the first eligible
+checkpoint. The model and thresholds are in the original hourly ladder config.
+
+The venue-clock audit freezes the previously selected orders, keeps their
+displayed limits, and prices each order against the latest venue-timestamped book
+at decision time plus 100 ms. Source-time bids establish simulated execution,
+while receive-time data determine the signal. The venue timestamp describes a
+published snapshot. Exchange-level book changes between snapshots are unobserved.
+One stress uses the next distinct venue timestamp within one second. A separate
+test leaves the limit resting for two seconds and counts opposite-aggressor
+trades strictly through the limit totaling at least one contract. It charges the
+full limit price and requires the reported trade second to fit entirely inside
+the order lifetime. This measures a narrower set of possible fills. The
+recorder block interval resamples four-hour blocks inside each capture.
+[Webull trade-side definitions](https://developer.webull.com/apis/docs/market-data-api/enumerations/)
+
+```sh
+uv run --group recorder python -m backend.research.hourly_execution \
+  --decisions backend/research/artifacts/hourly_ladder_20261119/decisions.parquet \
+  --recording backend/data/recorder/parquet \
+  --recording backend/data/pi_kaggle_refresh_20261119/parquet_hourly \
+  --output backend/research/artifacts/hourly_execution_20261119
+uv run python -m backend.research.hourly_holdout \
+  --start 2026-11-09 --end 2026-11-16 \
+  --data backend/data/hourly_holdout_nov09_16 \
+  --model backend/research/artifacts/hourly_ladder_20261119/config.json \
+  --output backend/research/artifacts/hourly_holdout_nov09_16
+```
+
+The holdout uses public one-minute quotes from the listed hourly strikes in
+that week, official market results, and Coinbase minute bars. It applies the
+saved density parameters without a fit or threshold search. Orders are
+evaluated at the displayed ask and at the next minute's ask subject to the
+original limit. Minute data have no displayed depth or 100 ms price history.
+Each command expects a new output directory. Downloaded public responses are
+cached in the data directory for reuse.
+
+| Research module | Hypothesis and execution |
+| --- | --- |
+| `strike_pairs` | Buy lower-strike YES and higher-strike NO on the same asset and expiry when the combined ask plus fees is at most 99¢. Score each leg separately, including unhedged losing fills. |
+| `linked_expiries` | Use a co-expiring market's bid and ask to estimate the probability at a different strike under a range of Coinbase volatility scales. Trade the hourly and 15-minute targets as separate policies. |
+| `passive_settlement` | Estimate settlement after a posted bid is crossed. Fit on pre-June historical endpoint fills and choose the offset and margin in June, with a 50-settled-fill minimum. |
+| `expiry_buffer` | Compare projected final-minute settlement to the published strike, with a running Coinbase-to-index adjustment estimated from observed 15-minute opening strikes. Buy a side at up to 90¢ when its buffer exceeds three estimated standard deviations. |
+| `directional_entries` | Select a spot-following price and standardized-distance band before June. Independently test dislocations one minute after open when Coinbase is near the anchor. |
+| `expiry_flip` | On each 15-minute market, detect the first qualifying one-second move of at least two basis points that changes the sign of the projected final-minute mean. Check receive-clock, venue-clock, and trade-print executions. |
+
+Use `--help` on each module for its inputs. `expiry_flip --since` accepts a UTC
+timestamp to score only newly opened contracts in a growing recorder snapshot.
+For example, the cutoff after the local Pi capture is `2026-11-19T07:00:00Z`.
+All research replays charge Webull's 2¢ opening fee per filled contract and
+hold to official settlement.
+[Webull's fee schedule](https://www.webull.com/help/faq/11174-Event-Contract-Fees)
+
+For the next recorder upload, the same model can select and score entries
+directly from a converted capture. The cutoff excludes every hourly contract
+that opened before the end of the current Pi snapshot. The earlier observations
+in that directory remain available for volatility warm-up.
+
+```sh
+uv run --group recorder python -m backend.research.hourly_execution \
+  --model backend/research/artifacts/hourly_ladder_20261119/config.json \
+  --recording backend/data/NEXT_CAPTURE/parquet \
+  --since 2026-11-19T07:00:00Z \
+  --output backend/research/artifacts/hourly_execution_next
+```
+
+### Results through November 19, 2026
+
+The frozen hourly spot model produced the following net P&L for one contract
+per fill. Each execution scenario replays its own eligible fills.
+
+| Data and execution | Scored fills | Net P&L |
+| --- | ---: | ---: |
+| July–August minute archive, displayed quote | 1,108 | −$6.59 |
+| July–August minute archive, next-minute limit | 566 | −$6.33 |
+| November 9–15 public holdout, displayed quote | 369 | −$4.21 |
+| November 9–15 public holdout, next-minute limit | 193 | +$4.36 |
+| November recorder, venue book at 100 ms | 89 | +$4.55 |
+| November recorder, next distinct venue update | 80 | +$2.43 |
+| November recorder, trade strictly through a two-second resting limit | 10 | +$0.73 |
+
+The public holdout had 471 asset-expiries with matched forecasts. Its 193
+delayed fills received $13.87 of price improvement relative to the entry
+limits. Charging those same fills the full limit produces −$9.51. Charging
+the full limit on the recorder's 89 venue-clock fills produces +$4.51.
+The archive covers the full quoted ladder, while the recorder subscribes to a
+changing subset of strikes near the market.
+
+The recorder had 56 winning fills. One-contract P&L was +$2.33 on the laptop
+and +$2.22 on the Pi. The descriptive four-hour block interval for net profit
+per fill spans −6.75¢ to +17.55¢. Decisions between 08:00 and 18:00 Eastern
+lost $3.48 on 29 fills. The other 60 fills gained $8.03. The historical
+next-minute replay had losses outside those hours. This leaves the economic
+edge unresolved.
+
+The final-minute flip reproduced its prior +$2.30 on four receive-clock
+fills. Only one of five signals filled in the venue-clock replay, gaining
+$0.29. The strict trade-print test selected the same signal and gained $0.21
+at its limit.
+
+### Subsecond scalps on 15-minute contracts
+
+```sh
+uv run python -m backend.research.subsecond_scalp \
+  --development backend/data/recorder/parquet \
+  --evaluation backend/data/pi_kaggle_refresh_20261119/parquet_shock \
+  --output backend/research/artifacts/subsecond_15m_venue_20261119
+```
+
+Decisions use individual received Coinbase midpoint changes or Webull quote
+updates at millisecond resolution. The primary replay allows 100 ms for each
+order to reach the venue and 100 ms for an acknowledgement. A marketable
+entry limit must buy one unit at or below the signal ask. An aggressive exit
+sells at the observable venue bid with at least one unit. Both legs cost 2¢.
+Missing exit bids are retried every 100 ms for up to two seconds and any
+remaining inventory is carried to official settlement. The report includes
+these exceptions and counts trades completed within one second of the signal.
+
+The development grid tests a two-basis-point Coinbase impulse over 250 ms,
+or a one-basis-point impulse aligned with at least a 2:1 contract bid-size
+imbalance, at 250, 500 and 750 ms holding periods. The rule with the highest
+net profit per filled entry on the laptop, subject to 30 fills across ten
+contracts, is carried to the Pi. A loss-making development winner is retained
+for diagnosis. Latency sensitivities rerun that rule without changing it.
+
+A separate exploratory rule measures the Coinbase move since receipt of the
+current contract quote. It estimates the change in settlement probability
+from the contract midpoint, recent Coinbase volatility and the time left in
+the settlement average. The predicted move must cover the displayed spread,
+both fees and an extra cent. After an entry it can sell earlier than 750 ms
+in response to a newly received bid that covers both fees and an extra cent.
+The sale still incurs routing latency. A passive variant posts inside wide
+spreads and requires the venue quote to move strictly through a resting limit
+to infer a fill. All executions are simulations using published snapshots.
+The recorder's observed contract-book packets were 313 ms apart at the median.
+
+### Polymarket wallet entry-price analysis
+
+Run the public-data script from the checkout root.
+
+```sh
+uv run python -m backend.research.polymarket_wallet \
+  0xa6657ab4eb9d92c8bbfb1d1d52ce7205e4ca01e3 \
+  --days 30 --timezone America/Chicago \
+  --output backend/research/artifacts/polymarket_wallet_latest
+```
+
+The defaults are below 35¢ for low-priced entries, 35¢ through just under
+65¢ for medium-priced entries, and 65¢ and above for high-priced entries.
+Use `--low-below` and `--high-from` to adjust the bands. Use
+`--slug-regex=-15m-` for 15-minute markets or `--as-of` to set a data cutoff.
+
+Each entry groups fills on the same outcome in the same market, local
+entry date and price band. The combined low/medium view counts each such
+outcome once per date. Official payouts determine wins and losses. The
+script excludes unresolved entries from win rates and P&L. It records
+observed sales, inventory changes and purchases on both sides alongside
+the entry-cohort results. P&L estimates the value of holding purchased shares
+to resolution, using the reported cash spent on each buy. Wallet-level
+fees, rebates outside the reported buy amounts, and portfolio cash flows
+are outside that estimate.
+
+The script writes `summary.csv`, `daily.csv`, `weekly.csv`, `entries.csv`
+and `run.json`. The output directory must be new. The report uses the
+[public account activity feed](https://docs.polymarket.com/api-reference/feeds/list-account-activity)
+and [resolution lookup](https://docs.polymarket.com/api-reference/markets/get-resolution-state).
+
+To estimate buying the opposite outcome, pass a wallet-report directory to
+the inverse replay. This requires a report generated with the first-fill
+price and per-fill fee basis.
+
+```sh
+uv run python -m backend.research.polymarket_inverse \
+  --input backend/research/artifacts/polymarket_wallet_latest \
+  --output backend/research/artifacts/polymarket_inverse_latest
+```
+
+The replay uses the complement of the wallet's fill price and the reported
+binary payout. The two sizing rules match the wallet's share quantities
+or spend $1 including fees at the first qualifying fill for each entry.
+Use `--fee-rate` for a different taker fee schedule. The default 0.07 crypto
+fee rate applies to price times one minus price, per share. Use
+`--flat-fee 0.02` to model a 2¢ opening fee for every share. The report
+stresses a further one, two, and three cents per share on the same
+modeled fills. Complement prices are hypothetical, and the report can
+estimate the maximum extra cost those fills can absorb. [Polymarket fees](https://docs.polymarket.com/trading/fees)
+
+The proportional replay filters for 15-minute slugs and copies a fixed
+percentage of each qualifying wallet fill on the opposite side. It keeps
+the flat 2¢ fee, holds to official settlement, and uses the same entry
+dates as the wallet report with its partial final day excluded.
+
+```sh
+uv run python -m backend.research.polymarket_scaled_copy \
+  --report backend/research/artifacts/polymarket_wallet_latest \
+  --bankroll 25 \
+  --output backend/research/artifacts/polymarket_scaled_copy_latest
+```
+
+The report compares proportional fills, fills that meet the published order
+minimum, and fills limited by available cash. It also tests accumulating
+scaled fills within each market and side until the total reaches the
+minimum. The batch uses the complement of the latest wallet fill price.
+Settlement cash becomes available at the official resolution timestamp
+in the replay. The report records total cash spent over the interval,
+maximum cost per market, peak unsettled cost, and starting cash required.
+Its archived inputs contain the public fill times, minimum sizes and
+settlement clocks for the replay.
+
+### Position sizing on frozen hourly entries
+
+```sh
+uv run python -m backend.research.hourly_sizing \
+  --output backend/research/artifacts/hourly_sizing_equal_spend_latest
+```
+
+The replay keeps the same filled orders and compares one contract, fixed
+cash, size proportional to estimated net edge, and size proportional to the
+Kelly target for a binary payout. A fifth arm recalibrates probabilities on
+the July–August next-minute fills before calculating the Kelly target.
+Multipliers use the earlier sample's mean score and are capped at
+0.25–3 times the base quantity. When the calibration gives the whole
+development sample zero Kelly allocations, that arm uses the flat-size
+baseline for comparison.
+
+The equal-spend P&L column rescales each completed replay to the cash
+deployed by its flat-share counterpart. This is a retrospective
+comparison of allocation quality. It assumes the original fills at
+the same prices for the modeled sizes. The at-limit stress charges
+each fill the original limit.
+
+### Position sizing on 15-minute entries
+
+```sh
+uv run python -m backend.research.fifteen_minute_sizing \
+  --output backend/research/artifacts/fifteen_minute_sizing_latest
+```
+
+The settlement replay uses the frozen spot and spot-plus-book models at
+10, 5, and 2 minutes to expiry. The later Pi capture is repriced on the
+venue clock 100 ms after the decision. The scalp replay uses the original
+750 ms trades and reconstructs each signal from received quotes. Size is
+proportional to the model's estimated edge for settlement trades or the
+reconstructed signal strength for scalps. The baseline also reports flat
+cash and, for settlement trades, a Kelly weight. Weights are anchored to
+the earlier sample and capped at 0.25–3 times base size.
+
+The figures compare the same filled trades at equal cumulative cash
+deployed. Fractional weighting assumes fill prices and depth survive the
+size change. The limit-price stress removes simulated price improvement
+on the original set of fills.
+
+### Testing 15-minute entry signals before sizing
+
+```sh
+uv run python -m backend.research.fifteen_minute_signal_holdout \
+  --output backend/data/fifteen_minute_holdout_nov09_16
+uv run python -m backend.research.fifteen_minute_signal \
+  --extra-history backend/data/fifteen_minute_holdout_nov09_16 \
+  --output backend/research/artifacts/fifteen_minute_signals_latest
+```
+
+The study compares an order-book model with two extensions. The first adds
+Coinbase distance from the contract opening level and recent changes in
+that distance. The second adds quote divergence and contemporaneous signals
+from the other two assets. The models evaluate each side separately at
+10, 5, and 2 minutes from expiry. Training uses data before June 2026.
+Thresholds are selected on June data with a 60-fill minimum and positive
+P&L in both halves of the month.
+
+One training target estimates settlement probability on all valid displayed
+quotes. The other estimates it on the orders that survived the historical
+one-minute limit check. A separate model estimates that fill probability.
+The policy chooses at most one order attempt per contract and ranks
+simultaneous opportunities by predicted after-fee return times estimated
+fill probability. Historical returns are scored at the original order
+limit and at the observed ask. Recorder fills use venue timestamps at
+100 ms.
+
+The sizing comparison holds selected and filled entries fixed and caps
+relative quantities at 0.25–3.0 times the base amount. It compares equal
+total cash spent and assumes the original fills at the modeled quantities.
+The confidence bands come from validation predictions. A failed validation
+arm can appear in the report as a diagnostic comparison.
+
+### Own-asset features for 15-minute entries
+
+```sh
+uv run --group recorder python -m backend.research.fifteen_minute_own_asset \
+  --output backend/research/artifacts/fifteen_minute_own_asset_latest
+```
+
+Each model starts with the order book and the same asset's Coinbase
+movement. The path model adds directional efficiency, time spent above
+the opening level, crossings, and location within the observed range.
+The volatility model adds the five-to-sixty-minute volatility ratio,
+the share of recent variance concentrated in the largest move, and the
+contract range relative to volatility. The volume model adds recent
+volume surprise and a pressure proxy based on where each bar closed
+within its high–low range. The combined model uses all three families.
+
+Only completed Coinbase bars feed the models. Recorder bars are built
+from unique trades received before their minute ended. The published
+historical minute bars and the recorder bars may differ when packets
+arrive late. The common validation exercise uses June, and all extensions
+carry their selected threshold into July–September, the Nov 9–15
+archive, and the later recorder captures. The minute stress prices
+the eligible fills at their original order limits. The 100 ms replay
+uses venue timestamps.
+
+### Coinbase bar lengths for 15-minute entries
+
+```sh
+uv run --group recorder python -m backend.research.fifteen_minute_bar_lengths \
+  --output backend/research/artifacts/fifteen_minute_bar_lengths_latest
+```
+
+The experiment compares 1-, 2-, 3-, 5-, 10-, and 15-minute Coinbase OHLCV
+bars for the asset underlying each contract. Each arm adds the same
+four features to the existing model. The open-to-close move and
+high–low range are scaled by preceding volatility. The other features
+are close location in the range and volume relative to preceding median
+minute volume.
+
+Rolling bars end at the decision clock. Clock-aligned bars use the
+latest completed UTC interval. The two definitions coincide for one
+minute. A clock-aligned 15-minute bar observed inside an open contract
+comes from the previous interval. A gap in the required Coinbase minutes
+leaves a missing feature. The all-rolling arm adds all six lengths to the
+same model.
+
+The models are trained before June and use June to set entry thresholds.
+The same 10-, 5-, and 2-minute entry checkpoints carry into the later
+archives and recorder replays. The report gives filled counts, P&L and
+per-fill returns, while the forecast-score report evaluates the same
+state-side observations across feature groups.
+
+### Twenty-candle charts at six Coinbase intervals
+
+```sh
+uv run --group recorder python -m backend.research.fifteen_minute_charts \
+  --output backend/research/artifacts/fifteen_minute_20_bar_charts_latest
+```
+
+The chart feature arm uses 20 non-overlapping candles at each of 1, 2, 3,
+5, 10, and 15 minutes. Each window ends at the last completed clock-aligned
+bar available at the decision. The rolling 3-minute variants use a window
+of 20 non-overlapping bars ending at the decision itself. The 15-minute
+chart requires five hours of Coinbase history. Every model is evaluated on
+the same snapshots with complete chart coverage.
+
+The engineered features describe the trend and its fit, recent momentum,
+higher highs and lows, price within the range, breakouts, pullback depth,
+compression, relative volume, and recent candle pressure. A separate
+model receives the normalized OHLC sequence of the raw 3-minute chart.
+The chart-only outcome model sees the chart shapes, trade side, and time
+remaining. It receives the actual contract ask for the trading decision.
+The other chart models add their features to the existing Coinbase and
+contract-book baseline.
+
+Directional accuracy and Brier score use the same YES snapshots for each
+model. The report also scores selected trades with the previous June
+selection protocol and charges the opening fee. The November archive and
+recorder captures were used in earlier experiments. Bar feature comparisons
+on these periods are exploratory.
+
+### Trading early ETH and SOL swings
+
+```sh
+uv run python -m backend.research.fifteen_minute_opening_swings \
+  --output backend/research/artifacts/fifteen_minute_opening_executions_latest
+```
+
+The replay starts when the recorder receives a usable two-sided book
+within the first minute after open. Entry signals occur in the next 30
+seconds. It tests following and fading the first 5¢ move from the
+initial midpoint. The reversal rule waits for a 5¢ move back from the
+observed extreme. Two additional rules test following a move backed by
+at least one basis point of Coinbase movement, and fading a move with
+at most half a basis point of Coinbase movement.
+
+The order buys at or below the signal ask if the venue book offers
+one contract after 100 ms. Exits sell at the venue bid after 750 ms,
+five seconds, or fifteen seconds. A separate fifteen-second arm sends
+the exit early when a received bid would cover both 2¢ fees and a cent
+of profit. Order routing still takes 100 ms. The laptop selects the
+least-negative or most profitable unfiltered rule with 30 fills or more
+for one check on the Pi. The full Pi table includes the other settings
+as diagnostic comparisons.

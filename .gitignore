@@ -7,3 +7,8 @@ backend/research/artifacts/
 .env
 *.webull_token*
 webull_*sdk.log
+.neon
+node_modules/
+frontend/db.sqlite3
+frontend/static/generated/
+.env.local

@@ -1,0 +1,117 @@
+{% extends 'base.html' %}{% block breadcrumb %}OVERVIEW{% endblock %}{% block content %}
+<div class="content">
+  <div class="eyebrow">SYSTEM OVERVIEW <span> / </span> RASPBERRY PI</div>
+  <div class="title-row">
+    <div>
+      <h1>Mission control<span>.</span></h1>
+      <p>Your trading operation, all in one place.</p>
+    </div>
+    <div class="badge"><i></i> <span id="connection-badge">AWAITING CONNECTION</span></div>
+  </div>
+  <div class="metrics">
+    <div class="metric">
+      <label>DEVICE STATUS</label><strong id="device-metric">—</strong
+      ><small>Based on the latest Pi poll</small>
+    </div>
+    <div class="metric">
+      <label>REALIZED PAPER P&L</label><strong id="paper-pnl">—</strong
+      ><small>Settled paper contracts</small>
+    </div>
+    <div class="metric">
+      <label>PAPER FILLS</label><strong id="paper-fills">—</strong
+      ><small>Simulated, not live orders</small>
+    </div>
+    <div class="metric">
+      <label>LAST POLL</label><strong id="poll-metric">—</strong
+      ><small>UTC</small>
+    </div>
+  </div>
+  <div class="grid">
+    <section class="panel big">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow">LIVE PERFORMANCE</div>
+          <h2>Trading activity</h2>
+        </div>
+        <span class="tag">NO DATA</span>
+      </div>
+      <div class="empty">
+        <div class="empty-icon">⌁</div>
+        <h3>Waiting for a signal</h3>
+        <p>
+          Performance and trades will appear here once your Pi is connected and
+          trading data is available.
+        </p>
+      </div>
+      <div class="panel-foot">
+        <span>PERFORMANCE FEED</span><span>NOT CONNECTED</span>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow">INFRASTRUCTURE</div>
+          <h2>System status</h2>
+        </div>
+      </div>
+      <div class="status-row">
+        <span>Raspberry Pi</span><b id="pi-state">Checking…</b>
+      </div>
+      <div class="status-row">
+        <span>Strategy database</span><b id="database-state">Checking…</b>
+      </div>
+      <div class="status-row">
+        <span>Requested strategy</span><b id="requested-state">Checking…</b>
+      </div>
+      <div class="notice">
+        ◈
+        <div>
+          <strong id="runner-detail">Checking runner status</strong>
+          <p id="runner-message">Trading and P&amp;L reporting are not connected yet.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="bottom-link">
+    <div>
+      <span class="eyebrow">KEEP EXPLORING</span>
+      <h2>Put your ideas to the test.</h2>
+      <p>Explore recorded market data in the strategy lab.</p>
+    </div>
+    <a class="button" href="/playground/">Open strategy lab</a>
+  </div>
+</div>
+<script>
+async function refreshRunnerStatus() {
+  const database = document.getElementById('database-state');
+  try {
+    const response = await fetch('/api/runner/status/');
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    database.textContent = data.database === 'postgresql' ? 'Postgres connected' : 'Local database';
+    document.getElementById('pi-state').textContent = data.reported?.state || 'Not connected';
+    document.getElementById('requested-state').textContent = data.requested?.enabled ? `${data.requested.name} · v${data.requested.version}` : 'Paused';
+    const sameGeneration = data.requested && data.reported && data.requested.generation === data.reported.generation;
+    const matched = sameGeneration && (data.requested.enabled
+      ? data.reported.state === 'loaded' && data.requested.name === data.reported.name && data.requested.version === data.reported.version
+      : data.reported.state === 'paused');
+    document.getElementById('connection-badge').textContent = matched && data.requested.enabled ? 'STRATEGY LOADED' : 'AWAITING CONNECTION';
+    document.getElementById('device-metric').textContent = data.reported?.state || '—';
+    document.getElementById('poll-metric').textContent = data.reported?.last_poll ? new Date(data.reported.last_poll).toISOString().slice(11, 19) : '—';
+    document.getElementById('runner-detail').textContent = sameGeneration && data.reported.state === 'error' ? 'Paper strategy paused' : data.paper?.daily_halted ? 'Paper daily-loss limit reached' : matched ? 'Request last confirmed by Pi' : data.reported?.state === 'unknown' ? 'Pi status is stale or unavailable' : 'Awaiting Pi confirmation';
+    if (data.paper && !data.paper.error) {
+      document.getElementById('paper-pnl').textContent = `$${Number(data.paper.realized_pnl).toFixed(2)}`;
+      document.getElementById('paper-fills').textContent = String(data.paper.fills);
+    }
+    document.getElementById('runner-message').textContent = data.reported?.last_poll ? `Last successful poll: ${data.reported.last_poll}. ${data.reported.reason || ''}` : 'No successful Pi poll recorded. Trading is not implemented.';
+  } catch {
+    database.textContent = 'Unavailable';
+    document.getElementById('pi-state').textContent = 'Unknown';
+    document.getElementById('requested-state').textContent = 'Unknown';
+    document.getElementById('runner-detail').textContent = 'Runner status unavailable';
+  }
+}
+refreshRunnerStatus();
+setInterval(refreshRunnerStatus, 900000);
+</script>
+{% endblock %}

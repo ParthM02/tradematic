@@ -10,6 +10,12 @@ dependencies = [
   "scikit-learn>=1.6,<2",
   "lightgbm>=4.6,<5",
   "pyarrow>=18,<24",
+  "django>=5.2,<6",
+  "zstandard>=0.23,<1",
+  "markdown>=3.7,<4",
+  "psycopg[binary]>=3.2,<4",
+  "python-dotenv>=1.0,<2",
+  "dj-database-url>=2.2,<4",
 ]
 
 [dependency-groups]
@@ -21,6 +27,17 @@ recorder = [
     "webull-openapi-python-sdk>=3.0.4,<4",
     "zstandard>=0.23,<1",
 ]
+paper = [
+    "django>=5.2,<6",
+    "psycopg[binary]>=3.2,<4",
+    "python-dotenv>=1.0,<2",
+    "dj-database-url>=2.2,<4",
+]
+trading = [
+    "gymnasium>=1.1,<2",
+    "matplotlib>=3.9,<4",
+    "torch>=2.6,<3",
+]
 
 [tool.uv]
 package = false
@@ -30,4 +47,4 @@ line-length = 100
 target-version = "py311"
 
 [tool.pytest.ini_options]
-testpaths = ["backend/research/tests"]
+testpaths = ["backend/research/tests", "backend/trading/tests"]

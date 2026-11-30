@@ -1,0 +1,377 @@
+{% extends 'base.html' %}{% block breadcrumb %}STRATEGY LAB{% endblock %}{% block content %}
+<div class="content">
+  <div class="eyebrow">
+    RESEARCH WORKSPACE <span> / </span> HISTORICAL REPLAY
+  </div>
+  <div class="title-row">
+    <div>
+      <h1>Strategy lab<span>.</span></h1>
+      <p>Build a hypothesis. Replay the market. Study the result.</p>
+    </div>
+    <div class="badge">◈ &nbsp; HISTORICAL DATA</div>
+  </div>
+  <div class="workspace-tabs" role="tablist" aria-label="Strategy workspace">
+    <button
+      type="button"
+      role="tab"
+      id="config-tab"
+      aria-selected="true"
+      aria-controls="config-panel"
+      data-view="config"
+    >
+      Configuration</button
+    ><button
+      type="button"
+      role="tab"
+      id="replay-tab"
+      aria-selected="false"
+      aria-controls="replay-panel"
+      data-view="replay"
+    >
+      Replay
+    </button>
+  </div>
+  <div class="lab-grid">
+    <section
+      class="panel controls"
+      id="config-panel"
+      role="tabpanel"
+      aria-labelledby="config-tab"
+    >
+      <div class="author-switch" role="group" aria-label="Strategy authoring mode"><button type="button" id="easy-view" aria-pressed="true">Easy builder</button><button type="button" id="script-view" aria-pressed="false">Script editor</button></div>
+      <div id="easy-builder">
+      <div class="eyebrow">STRATEGY BUILDER</div>
+      <h2>Configure your replay</h2>
+      <p class="muted">Choose a market and tune the execution assumptions.</p>
+      <form id="form">{% csrf_token %}
+        <div class="tabs">
+          <button type="button" class="tab active" data-mode="coin">
+            Coins</button
+          ><button type="button" class="tab" data-mode="prediction">
+            Prediction markets
+          </button>
+        </div>
+        <fieldset class="asset-picker">
+          <legend>ASSETS</legend>
+          <label
+            ><input type="checkbox" name="asset" value="BTC" checked />
+            BTC</label
+          ><label><input type="checkbox" name="asset" value="ETH" /> ETH</label
+          ><label><input type="checkbox" name="asset" value="SOL" /> SOL</label
+          ><small
+            >Starting equity is split equally across selected assets.</small
+          >
+        </fieldset>
+        <div class="common-fields">
+          <div class="field-pair">
+            <div>
+              <label for="start">START DATE <span>UTC</span></label
+              ><input id="start" type="date" value="2026-11-18" required />
+            </div>
+            <div>
+              <label for="end">END DATE <span>UTC</span></label
+              ><input id="end" type="date" value="2026-11-25" required />
+            </div>
+          </div>
+          <label for="capital">STARTING EQUITY <span>USD</span></label
+          ><input
+            id="capital"
+            type="number"
+            min="100"
+            max="10000000"
+            value="10000"
+            required
+          />
+        </div>
+        <div data-fields="coin">
+          <label for="rule">SIGNAL</label
+          ><select id="rule">
+            <option value="momentum">Momentum: buy strength</option>
+            <option value="reversion">Mean reversion: buy weakness</option>
+          </select>
+          <div class="field-pair">
+            <div>
+              <label for="lookback">LOOKBACK <span>min</span></label
+              ><input
+                id="lookback"
+                type="number"
+                min="1"
+                max="1440"
+                value="5"
+              />
+            </div>
+            <div>
+              <label for="threshold">THRESHOLD <span>%</span></label
+              ><input
+                id="threshold"
+                type="number"
+                min="0"
+                max="50"
+                step="0.01"
+                value="0.05"
+              />
+            </div>
+          </div>
+          <div class="field-pair">
+            <div>
+              <label for="allocation">ALLOCATION <span>%</span></label
+              ><input
+                id="allocation"
+                type="number"
+                min="1"
+                max="100"
+                value="100"
+              />
+            </div>
+            <div>
+              <label for="fee">FEE <span>bps / side</span></label
+              ><input
+                id="fee"
+                type="number"
+                min="0"
+                max="1000"
+                step="0.1"
+                value="10"
+              />
+            </div>
+          </div>
+          <div class="field-pair">
+            <div>
+              <label for="stop_loss">STOP LOSS <span>% · 0 off</span></label
+              ><input
+                id="stop_loss"
+                type="number"
+                min="0"
+                max="100"
+                step="0.1"
+                value="0"
+              />
+            </div>
+            <div>
+              <label for="take_profit">TAKE PROFIT <span>% · 0 off</span></label
+              ><input
+                id="take_profit"
+                type="number"
+                min="0"
+                max="1000"
+                step="0.1"
+                value="0"
+              />
+            </div>
+          </div>
+          <div class="field-pair">
+            <div>
+              <label for="max_hold">MAX HOLD <span>min · 0 off</span></label
+              ><input
+                id="max_hold"
+                type="number"
+                min="0"
+                max="10080"
+                value="0"
+              />
+            </div>
+            <div>
+              <label for="cooldown">COOLDOWN <span>min</span></label
+              ><input
+                id="cooldown"
+                type="number"
+                min="0"
+                max="1440"
+                value="0"
+              />
+            </div>
+          </div>
+        </div>
+        <div data-fields="prediction" hidden>
+          <label for="duration">CONTRACT DURATION</label
+          ><select id="duration">
+            <option value="15m">15 minutes</option>
+            <option value="hourly">1 hour</option></select
+          ><label for="side">CONTRACT SIDE</label
+          ><select id="side">
+            <option value="favorite">Favorite (higher bid)</option>
+            <option value="underdog">Underdog (lower bid)</option>
+            <option value="yes">YES</option>
+            <option value="no">NO</option></select
+          ><label for="entry_basis">ENTRY REFERENCE</label
+          ><select id="entry_basis">
+            <option value="after_open">Minutes after open</option>
+            <option value="before_close">Minutes before close</option>
+          </select>
+          <div class="field-pair">
+            <div>
+              <label for="entry_minute">ENTRY <span>minutes</span></label
+              ><input
+                id="entry_minute"
+                type="number"
+                min="1"
+                max="59"
+                value="5"
+              />
+            </div>
+            <div>
+              <label for="max_age">MAX QUOTE AGE <span>sec</span></label
+              ><input id="max_age" type="number" min="1" max="300" value="10" />
+            </div>
+          </div>
+          <div class="field-pair">
+            <div>
+              <label for="min_price">MIN ASK <span>¢</span></label
+              ><input
+                id="min_price"
+                type="number"
+                min="0"
+                max="100"
+                value="20"
+              />
+            </div>
+            <div>
+              <label for="max_price">MAX ASK <span>¢</span></label
+              ><input
+                id="max_price"
+                type="number"
+                min="0"
+                max="100"
+                value="80"
+              />
+            </div>
+          </div>
+          <div class="field-pair">
+            <div>
+              <label for="max_spread">MAX SPREAD <span>¢</span></label
+              ><input
+                id="max_spread"
+                type="number"
+                min="0"
+                max="100"
+                value="100"
+              />
+            </div>
+            <div>
+              <label for="latency">LATENCY <span>ms</span></label
+              ><input
+                id="latency"
+                type="number"
+                min="0"
+                max="60000"
+                value="0"
+              />
+            </div>
+          </div>
+          <div>
+            <label for="settlement_delay">SETTLEMENT DELAY <span>seconds · 0 = instant</span></label>
+            <input id="settlement_delay" type="number" min="0" max="604800" step="1" value="0" />
+          </div>
+          <div class="field-pair">
+            <div>
+              <label for="contracts">CONTRACTS <span>per market</span></label
+              ><input
+                id="contracts"
+                type="number"
+                min="1"
+                max="10000"
+                value="1"
+              />
+            </div>
+            <div>
+              <label for="fee_model">FEE MODEL</label
+              ><select id="fee_model">
+                <option value="fixed">Fixed fee</option>
+                <option value="kalshi">Kalshi taker</option>
+                <option value="polymarket">Polymarket crypto taker</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-pair"><div><label for="spot_max_age">MAX SPOT AGE <span>seconds</span></label><input id="spot_max_age" type="number" min="0.1" max="300" step="0.1" value="10"></div><div><label for="max_orders_per_contract">MAX ORDERS / CONTRACT <span>0 = off</span></label><input id="max_orders_per_contract" type="number" min="0" max="100000" value="0"></div></div><div class="field-pair"><div><label for="max_exposure">MAX EXPOSURE <span>USD · 0 = off</span></label><input id="max_exposure" type="number" min="0" max="10000000" value="0"></div><div><label for="max_daily_loss">MAX DAILY LOSS <span>USD · 0 = off</span></label><input id="max_daily_loss" type="number" min="0" max="10000000" value="0"></div></div><div id="fixed-fee">
+            <label for="contract_fee">ENTRY FEE <span>¢ / contract</span></label
+            ><input
+              id="contract_fee"
+              type="number"
+              min="0"
+              max="100"
+              step="0.1"
+              value="1"
+            />
+          </div>
+          <p class="fee-note">
+            Exchange fees are applied to the recorded Kalshi quotes as a
+            comparison. Polymarket rates assume the analogous crypto category.
+          </p>
+        </div>
+        <button class="button" type="submit">Run replay</button>
+      </form>
+      <div class="notice">
+        ◈
+        <div>
+          <strong>Recorded data</strong>
+          <p>
+            Local Kaggle captures, November 18–25 UTC. Coverage may contain
+            gaps; overlapping downloads are deduplicated.
+          </p>
+        </div>
+      </div>
+      </div>
+      <div id="script-builder" hidden>
+        <div class="script-heading"><div><div class="eyebrow">STRATEGY SCRIPT · V1</div><h2>Write your strategy</h2><p class="muted">Define prediction-market rules and compile a portable strategy file.</p></div><span class="tag">PREDICTION MARKETS</span></div>
+        <div class="script-grid"><div class="script-main"><label for="strategy-source">STRATEGY SOURCE</label><textarea id="strategy-source" spellcheck="false" aria-describedby="script-help">strategy "Spot momentum"
+market prediction
+assets BTC, ETH
+contract_duration 15m
+pyramiding false
+
+let momentum = percent_change(spot.mid, 5m)
+when elapsed >= 5m and momentum > 0.05% and yes.ask <= 60c:
+    buy yes 1 contracts limit 60c</textarea><div class="script-replay-controls"><div><label for="script-start">REPLAY START <span>UTC</span></label><input id="script-start" type="date" value="2026-11-18"></div><div><label for="script-end">REPLAY END <span>UTC · max 7 days</span></label><input id="script-end" type="date" value="2026-11-18"></div><div><label for="script-capital">STARTING EQUITY <span>USD</span></label><input id="script-capital" type="number" value="10000" min="100" max="10000000"></div><div><label for="script-fee-model">FEE MODEL</label><select id="script-fee-model"><option value="fixed">Fixed fee</option><option value="kalshi">Kalshi taker</option><option value="polymarket">Polymarket crypto taker</option></select></div><div id="script-fixed-fee"><label for="script-fee">ENTRY FEE <span>¢ / contract</span></label><input id="script-fee" type="number" value="1" min="0" max="100" step="0.1"></div><div><label for="script-book-age">MAX BOOK AGE <span>seconds</span></label><input id="script-book-age" type="number" value="2" min="0.1" max="300" step="0.1"></div><div><label for="script-spot-age">MAX SPOT AGE <span>seconds</span></label><input id="script-spot-age" type="number" value="10" min="0.1" max="300" step="0.1"></div><div><label for="script-latency">ORDER LATENCY <span>ms</span></label><input id="script-latency" type="number" value="0" min="0" max="60000" step="1"></div><div><label for="script-settlement-delay">SETTLEMENT DELAY <span>seconds · 0 = instant</span></label><input id="script-settlement-delay" type="number" value="0" min="0" max="604800" step="1"></div></div><div class="script-actions"><button class="button" id="run-script" type="button">Run script replay</button><button class="quiet-button" id="validate-script" type="button">Validate &amp; compile</button><button class="quiet-button" id="download-script" type="button" disabled>Download JSON</button><button class="quiet-button" id="save-script" type="button">Save to Neon</button><button class="quiet-button" id="generate-script" type="button">Create starter from easy builder</button></div><label for="saved-strategy">SAVED STRATEGIES</label><select id="saved-strategy"><option value="">Select a saved version</option></select><button class="quiet-button" id="more-saved" type="button" hidden>Load more versions</button><button class="quiet-button" id="load-script" type="button">Load version</button><button class="quiet-button" id="activate-script" type="button">Request activation</button><button class="quiet-button" id="deactivate-script" type="button">Request pause</button><p id="script-status" class="script-status" role="status" aria-live="polite">Write a script, then validate it to generate a file.</p></div>
+        <aside class="script-reference" id="script-help"><div class="eyebrow">QUICK REFERENCE</div><h3>Build a rule</h3><a class="script-docs-link" href="/docs/">Read the full scripting guide</a><p>Declare assets, duration and pyramiding. Use one-line conditions with <code>and</code> / <code>or</code>, then indent a buy order.</p><code>buy yes 1 contracts market</code><code>buy no 2 contracts limit 45c</code><p>Fields: <code>elapsed</code>, <code>remaining</code>, <code>spot.mid</code>, <code>strike</code>, and <code>yes.bid</code>, <code>yes.ask</code>, <code>yes.spread</code> (also <code>no</code>).</p><p>Indicators: <code>percent_change</code>, <code>sma</code>, <code>ema</code>, <code>rsi</code>, <code>bb_upper</code>, <code>bb_lower</code>, and <code>volatility</code>. Compare matching units: <code>5m</code>, <code>60c</code>, <code>0.05%</code>.</p><p>Scripts compile to JSON. Replay processes recorded market updates. Neon saving and live execution are not connected yet.</p></aside></div>
+        <div class="notice">◈ <div><strong>Current scope</strong><p>Prediction strategies from both views use the same tick replay. Cash, exposure limits, and open positions are shared across assets. Scripted strategies still cannot place live orders.</p></div></div>
+      </div>
+    </section>
+    <section
+      class="panel results"
+      id="replay-panel"
+      role="tabpanel"
+      aria-labelledby="replay-tab"
+      hidden
+    >
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow">SIMULATION OUTPUT</div>
+          <h2>Replay results</h2>
+        </div>
+        <span class="tag" id="mode-label">COINS</span>
+      </div>
+      <div class="result-stats">
+        <div><label>RETURN</label><strong id="return">—</strong></div>
+        <div><label>TRADES</label><strong id="trades">—</strong></div>
+        <div><label>ENDING EQUITY</label><strong id="equity">—</strong></div>
+        <div><label>MAX DRAWDOWN</label><strong id="drawdown">—</strong></div>
+        <div><label>SHARPE RATIO</label><strong id="sharpe">—</strong></div>
+        <div><label>WIN RATE</label><strong id="win_rate">—</strong></div>
+      </div>
+      <div class="chart-wrap">
+        <div id="message" class="chart-message">
+          Configure a strategy and run a replay to see results.
+        </div>
+        <canvas
+          id="chart"
+          tabindex="0"
+          aria-label="Simulated equity chart. Use left and right arrow keys to inspect points."
+          hidden
+        ></canvas>
+        <div id="tooltip" class="chart-tooltip" role="status" hidden></div>
+      </div>
+      <div class="panel-foot">
+        <span id="detail">AWAITING REPLAY</span><span>UTC</span>
+      </div>
+      <p class="disclaimer" id="assumptions"></p>
+      <p class="disclaimer" id="metric-assumptions">
+        Sharpe uses consecutive observed UTC daily returns, annualized with √365
+        and a zero risk-free rate. Missing days are excluded; partial days
+        count. Win rate counts positive net closed coin positions or settled
+        contracts. Open positions are excluded.
+      </p>
+    </section>
+  </div>
+</div>
+<script src="/static/lab.js?v=20261130-neon2"></script>
+{% endblock %}

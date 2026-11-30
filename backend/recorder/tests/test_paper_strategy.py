@@ -1,0 +1,218 @@
+from datetime import UTC, datetime
+
+import pytest
+
+from backend.recorder.paper_strategy import History, PaperEngine, initial_state, timestamp
+from frontend.strategy_language import compile_strategy
+
+SOURCE = """strategy "Paper test"
+market prediction
+assets BTC
+contract_duration 15m
+pyramiding false
+max_orders_per_contract 1
+when elapsed >= 1s and yes.ask <= 60c:
+    buy yes 2 contracts limit 60c
+"""
+
+
+def market(start):
+    return {
+        "ticker": "KXBTC15M-TEST",
+        "open_time": datetime.fromtimestamp(start, UTC).isoformat(),
+        "close_time": datetime.fromtimestamp(start + 900, UTC).isoformat(),
+        "floor_strike": 100,
+    }
+
+
+def book():
+    return {
+        "basic": {"symbol": "KXBTC15M-TEST"},
+        "yes_bids": [{"price": "0.4", "size": "10"}],
+        "no_bids": [{"price": "0.5", "size": "10"}],
+    }
+
+
+def send(engine, stream, kind, data, now):
+    engine.process(stream, stream, kind, data, int(now * 1e9))
+
+
+def test_paper_signal_fills_only_on_later_quote_and_settles():
+    events = []
+    engine = PaperEngine(
+        initial_state("100"),
+        lambda state, kind, now, data, version, generation: events.append((kind, data)),
+    )
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    start = 1800000000
+    send(engine, "markets", "market", market(start), start)
+    send(
+        engine,
+        "coinbase",
+        "ticker",
+        {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"},
+        start + 1,
+    )
+    send(engine, "webull", "event-quote", book(), start + 2)
+    assert engine.state["orders"][0]["status"] == "pending"
+    send(engine, "webull", "event-quote", book(), start + 3)
+    assert engine.state["orders"][0]["status"] == "filled"
+    assert engine.state["cash"] == "98.98"
+    send(engine, "webull", "event-quote", book(), start + 4)
+    assert len(engine.state["orders"]) == 1
+    send(
+        engine,
+        "settlements",
+        "settlement",
+        {"ticker": "KXBTC15M-TEST", "result": "yes"},
+        start + 901,
+    )
+    assert engine.state["cash"] == "100.98"
+    assert engine.state["orders"][0]["status"] == "settled"
+    assert [kind for kind, _ in events] == ["risk_day", "order", "fill", "settlement"]
+
+
+def test_invalid_or_stale_quotes_do_not_create_orders():
+    engine = PaperEngine(initial_state(), lambda *args: None)
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    start = 1800000000
+    send(engine, "markets", "market", market(start), start)
+    send(
+        engine,
+        "coinbase",
+        "ticker",
+        {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"},
+        start + 1,
+    )
+    send(engine, "webull", "event-quote", book(), start + 12)
+    assert not engine.state["orders"]
+
+
+def test_pending_paper_order_survives_pause_and_fills_on_future_quote():
+    engine = PaperEngine(initial_state("100"), lambda *args: None)
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    start = 1800000000
+    send(engine, "markets", "market", market(start), start)
+    send(
+        engine,
+        "coinbase",
+        "ticker",
+        {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"},
+        start + 1,
+    )
+    send(engine, "webull", "event-quote", book(), start + 2)
+    engine.pause()
+    send(engine, "webull", "event-quote", book(), start + 3)
+    assert engine.state["orders"][0]["status"] == "filled"
+    assert not engine.allowed
+
+
+def test_ledger_write_failure_does_not_create_in_memory_order():
+    def persist(state, kind, *args):
+        if kind == "order":
+            raise RuntimeError("database unavailable")
+
+    engine = PaperEngine(initial_state("100"), persist)
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    start = 1800000000
+    send(engine, "markets", "market", market(start), start)
+    send(
+        engine,
+        "coinbase",
+        "ticker",
+        {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"},
+        start + 1,
+    )
+    with pytest.raises(RuntimeError):
+        send(engine, "webull", "event-quote", book(), start + 2)
+    assert engine.state["orders"] == []
+
+
+def test_feed_loss_pauses_paper_strategy_without_cancelling_order():
+    engine = PaperEngine(initial_state("100"), lambda *args: None)
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    start = 1800000000
+    send(engine, "markets", "market", market(start), start)
+    send(
+        engine,
+        "coinbase",
+        "ticker",
+        {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"},
+        start + 1,
+    )
+    send(engine, "webull", "event-quote", book(), start + 2)
+    with pytest.raises(ValueError, match="dropped data"):
+        send(engine, "webull", "notice", {}, start + 3)
+    assert not engine.allowed
+    assert engine.state["orders"][0]["status"] == "pending"
+
+
+def test_exposure_and_daily_loss_limits_are_enforced():
+    engine = PaperEngine(initial_state("100"), lambda *args: None)
+    engine.set_strategy(
+        compile_strategy(SOURCE.replace("max_orders_per_contract 1", "max_exposure 1usd")),
+        "version",
+        1,
+    )
+    start = 1800000000
+    send(engine, "markets", "market", market(start), start)
+    send(
+        engine,
+        "coinbase",
+        "ticker",
+        {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"},
+        start + 1,
+    )
+    send(engine, "webull", "event-quote", book(), start + 2)
+    assert not engine.state["orders"]
+    engine.set_strategy(
+        compile_strategy(SOURCE.replace("max_orders_per_contract 1", "max_daily_loss 0.1usd")),
+        "version",
+        2,
+    )
+    send(engine, "webull", "event-quote", book(), start + 3)
+    send(engine, "webull", "event-quote", book(), start + 4)
+    assert engine.state["orders"][0]["status"] == "filled"
+    assert engine.state["daily_halted"]
+    send(engine, "webull", "event-quote", book(), start + 5)
+    assert len(engine.state["orders"]) == 1
+
+
+def test_history_uses_each_feed_and_requires_current_minute():
+    history = History()
+    for t, price in [(10, 100), (70, 101), (130, 103)]:
+        history.append("spot", t, {"spot.mid": price}, 180)
+    assert history.indicator("sma", "spot.mid", 120, 130, 103) == pytest.approx(101.33333333333333)
+    assert history.indicator("rsi", "spot.mid", 120, 130, 103) == 100
+    assert history.indicator("rsi", "spot.mid", 120, 190, 103) is None
+    assert timestamp("2026-11-30T12:00:00") is None
+
+
+def test_expired_filled_position_without_fresh_mark_blocks_new_orders():
+    state = initial_state("100")
+    state["cash"] = "99.49"
+    state["orders"] = [
+        {
+            "id": "old",
+            "ticker": "KXBTC15M-OLD",
+            "side": "yes",
+            "quantity": 1,
+            "status": "filled",
+            "cost": "0.51",
+            "last_mark": "0.4",
+            "close": 1799999999,
+        }
+    ]
+    engine = PaperEngine(state, lambda *args: None)
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    start = 1800000000
+    send(engine, "markets", "market", market(start), start)
+    send(
+        engine,
+        "coinbase",
+        "ticker",
+        {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"},
+        start + 1,
+    )
+    send(engine, "webull", "event-quote", book(), start + 2)
+    assert len(engine.state["orders"]) == 1

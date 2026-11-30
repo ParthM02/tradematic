@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block breadcrumb %}MARKET VIEWER{% endblock %}
+{% block content %}
+<div class="content viewer">
+  <div class="eyebrow">RESEARCH WORKSPACE <span> / </span> MARKET DATA</div>
+  <div class="title-row"><div><h1>Market viewer<span>.</span></h1><p>Explore prediction markets alongside their underlying spot price.</p></div><div class="badge">◈ &nbsp; RECORDED DATA</div></div>
+  <section class="panel viewer-filters" aria-label="Market selection">
+    <div class="viewer-filter-heading"><div><div class="eyebrow">MARKET SELECTION</div><h2>Find a contract</h2></div><span class="tag">UTC</span></div>
+    <form id="viewer-controls">
+      <div><label for="asset">ASSET</label><select id="asset"><option>BTC</option><option>ETH</option><option>SOL</option></select></div>
+      <div><label for="duration">DURATION</label><select id="duration"><option value="15m">15 minutes</option><option value="hourly">1 hour</option></select></div>
+      <div><label for="date">OPEN DATE <span>UTC</span></label><input type="date" id="date" value="2026-11-18" required></div>
+      <div class="market-choice"><label for="market">CONTRACT</label><select id="market"><option value="">Loading contracts…</option></select></div>
+    </form>
+    <div class="viewer-navigation"><button type="button" id="previous" class="quiet-button">Previous contract</button><button type="button" id="next" class="quiet-button">Next contract</button><span id="market-count" aria-live="polite"></span></div>
+  </section>
+  <section class="panel viewer-chart-panel">
+    <div class="panel-head"><div><div class="eyebrow">HISTORICAL MARKET</div><h2 id="chart-title">Select a contract</h2><p class="viewer-strike" id="chart-strike">Strike —</p><p id="chart-subtitle" class="muted">Contract prices and spot share a UTC time axis.</p></div><span class="tag" id="chart-duration">15 MIN</span></div>
+    <div id="viewer-message" class="viewer-message" role="status">Loading markets…</div>
+    <div id="plots" hidden>
+      <div class="plot-heading"><div><span class="eyebrow">PREDICTION CONTRACT</span><h3>YES order book</h3></div><div class="plot-legend"><span class="legend-bid">YES bid</span><span class="legend-ask">YES ask</span></div></div>
+      <div class="plot"><canvas id="contract-chart" aria-label="YES bid and ask over the selected market window"></canvas></div>
+      <div class="plot-heading spot-heading"><div><span class="eyebrow">UNDERLYING SPOT</span><h3 id="spot-title">Coinbase midpoint</h3></div><div class="plot-legend"><span class="legend-spot">Spot midpoint</span><span class="legend-strike" id="strike-legend" hidden>Strike</span></div></div>
+      <div class="plot spot-plot"><canvas id="spot-chart" aria-label="Coinbase spot midpoint over the selected market window"></canvas></div>
+      <div class="viewer-tooltip" id="viewer-tooltip" aria-live="polite">Move over either chart to inspect a time.</div>
+    </div>
+    <div class="viewer-foot">Five-second samples use the last recorded update in each bucket. YES ask is inferred from the NO bid; spot is the Coinbase bid/ask midpoint. Blank intervals indicate missing updates. Times use local recorder receive timestamps. The strike line appears when it is within the spot chart range; Coinbase spot is not the contract settlement index.</div>
+  </section>
+</div>
+<script src="{% static 'viewer-select.js' %}?v=20261128-1"></script>
+<script src="{% static 'viewer.js' %}?v=20261128-strike1"></script>
+{% endblock %}

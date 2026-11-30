@@ -1,0 +1,201 @@
+import json
+from contextlib import nullcontext
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import patch
+
+from django.db import DatabaseError
+from django.test import Client, TestCase, override_settings
+from django.utils import timezone
+
+from backend.strategy_runner import main, poll_once
+from backend.recorder.paper_store import AssignmentChanged, LedgerChanged, PaperStore
+from frontend.models import Assignment, RunnerStatus, SavedStrategyVersion
+
+SOURCE = """strategy "Test strategy"
+market prediction
+assets BTC
+contract_duration 15m
+pyramiding false
+when elapsed >= 1m:
+    buy yes 1 contracts limit 60c
+"""
+
+
+@override_settings(STRATEGY_ALLOW_SQLITE=True)
+class StrategyWorkflowTests(TestCase):
+    def save(self, source=SOURCE):
+        response = self.client.post(
+            "/api/strategy/versions/",
+            data=json.dumps({"source": source}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        return response.json()
+
+    def assign(self, enabled, version_id=None):
+        return self.client.post(
+            "/api/strategy/assignment/",
+            data=json.dumps({"enabled": enabled, "version_id": version_id}),
+            content_type="application/json",
+        )
+
+    def test_save_load_activate_acknowledge_and_pause(self):
+        first, second = self.save(), self.save()
+        self.assertEqual((first["version"], second["version"]), (1, 2))
+        self.assertFalse(Assignment.objects.exists())
+        loaded = self.client.get(f"/api/strategy/versions/{first['id']}/").json()
+        self.assertEqual(loaded["artifact"]["source"], SOURCE)
+        self.assertEqual(self.assign(True, second["id"]).json()["generation"], 1)
+        artifact, state = poll_once()
+        self.assertEqual(artifact["source"], SOURCE)
+        self.assertEqual(state, "loaded")
+        state = self.client.get("/api/runner/status/").json()
+        self.assertEqual(state["reported"]["state"], "loaded")
+        self.assertEqual(state["reported"]["generation"], state["requested"]["generation"])
+        self.assertEqual(self.assign(False).json()["generation"], 2)
+        self.assertEqual(poll_once(), (None, "paused"))
+        self.assertEqual(RunnerStatus.objects.get().state, "paused")
+
+    def test_tampered_artifact_and_failed_ack_fail_closed(self):
+        version = self.save()
+        self.assertEqual(self.assign(True, version["id"]).status_code, 200)
+        SavedStrategyVersion.objects.filter(pk=version["id"]).update(artifact_sha256="0" * 64)
+        self.assertEqual(poll_once(), (None, "error"))
+        self.assertEqual(RunnerStatus.objects.get().state, "error")
+        self.assertIsNone(RunnerStatus.objects.get().loaded_version)
+        with (
+            patch(
+                "backend.strategy_runner.RunnerStatus.objects.update_or_create",
+                side_effect=RuntimeError("offline"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            poll_once()
+        self.assertEqual(RunnerStatus.objects.get().state, "error")
+
+    def test_remote_requests_are_denied_and_stale_status_is_unknown(self):
+        self.assertEqual(
+            self.client.get("/api/strategy/versions/", REMOTE_ADDR="192.0.2.5").status_code, 403
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/strategy/assignment/",
+                data='{"enabled":false}',
+                content_type="application/json",
+                REMOTE_ADDR="192.0.2.5",
+            ).status_code,
+            403,
+        )
+        RunnerStatus.objects.create(
+            state="loaded", last_successful_poll_at=timezone.now() - timedelta(minutes=36)
+        )
+        self.assertEqual(
+            self.client.get("/api/runner/status/").json()["reported"]["state"], "unknown"
+        )
+
+    def test_invalid_assignments_are_rejected(self):
+        self.assertEqual(self.assign(True, "not-a-uuid").status_code, 400)
+        self.assertEqual(self.assign(True, None).status_code, 400)
+
+    @override_settings(STRATEGY_ALLOW_SQLITE=False)
+    def test_missing_postgres_never_silently_saves_locally(self):
+        response = self.client.post(
+            "/api/strategy/versions/",
+            data=json.dumps({"source": SOURCE}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("Postgres is not configured", response.json()["error"])
+        self.assertFalse(SavedStrategyVersion.objects.exists())
+
+    def test_future_poll_timestamp_is_not_reported_as_fresh(self):
+        RunnerStatus.objects.create(
+            state="loaded", last_successful_poll_at=timezone.now() + timedelta(minutes=5)
+        )
+        self.assertEqual(
+            self.client.get("/api/runner/status/").json()["reported"]["state"], "unknown"
+        )
+
+    def test_database_failure_returns_safe_error(self):
+        with patch(
+            "frontend.views.SavedStrategyVersion.objects.filter",
+            side_effect=DatabaseError("secret connection details"),
+        ):
+            response = self.client.get("/api/strategy/versions/")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("secret connection details", response.content.decode())
+
+    def test_state_changes_require_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        client.get("/playground/")
+        payload = json.dumps({"source": SOURCE})
+        response = client.post(
+            "/api/strategy/versions/", data=payload, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 403)
+        token = client.cookies["csrftoken"].value
+        response = client.post(
+            "/api/strategy/versions/",
+            data=payload,
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(response.status_code, 201)
+
+    def test_single_poll_returns_failure_for_invalid_strategy(self):
+        with (
+            patch("backend.strategy_runner.connection") as mock_connection,
+            patch("backend.strategy_runner.runner_lock", return_value=nullcontext()),
+            patch("backend.strategy_runner.poll_once", return_value=(None, "error")),
+            patch("sys.argv", ["strategy_runner", "--once"]),
+            patch("sys.stdout", new_callable=StringIO) as output,
+        ):
+            mock_connection.vendor = "postgresql"
+            self.assertEqual(main(), 1)
+            self.assertIn("validation failed", output.getvalue())
+
+    def test_saved_versions_can_be_paged_past_first_hundred(self):
+        saved = self.save()
+        first = SavedStrategyVersion.objects.get(pk=saved["id"])
+        SavedStrategyVersion.objects.bulk_create(
+            [
+                SavedStrategyVersion(
+                    strategy=first.strategy,
+                    version_number=i,
+                    artifact=first.artifact,
+                    artifact_sha256=first.artifact_sha256,
+                    schema_version=first.schema_version,
+                    language_version=first.language_version,
+                )
+                for i in range(2, 102)
+            ]
+        )
+        page1 = self.client.get("/api/strategy/versions/").json()
+        page2 = self.client.get("/api/strategy/versions/", {"offset": page1["next_offset"]}).json()
+        self.assertEqual(len(page1["versions"]), 100)
+        self.assertEqual(len(page2["versions"]), 1)
+        self.assertIsNone(page2["next_offset"])
+        self.assertEqual(len({row["id"] for row in page1["versions"] + page2["versions"]}), 101)
+        self.assertEqual(
+            self.client.get("/api/strategy/versions/", {"offset": "-1"}).status_code, 400
+        )
+
+    def test_paper_ledger_preserves_state_and_blocks_stale_assignment(self):
+        version = self.save()
+        self.assertEqual(self.assign(True, version["id"]).status_code, 200)
+        store = PaperStore("100")
+        state = store.load()
+        state["cash"] = "99"
+        store.commit(state, "order", timezone.now().timestamp(), {"id":"paper"}, version["id"], 1)
+        self.assertEqual(PaperStore("999").load()["cash"], "99")
+        self.assign(False)
+        with self.assertRaises(AssignmentChanged):
+            store.commit(state, "order", timezone.now().timestamp(), {"id":"other"}, version["id"], 1)
+
+    def test_paper_ledger_rejects_stale_writer(self):
+        first, second = PaperStore("100"), PaperStore("100")
+        first_state, second_state = first.load(), second.load()
+        first.commit(first_state, "risk_day", timezone.now().timestamp(), {}, None, 0)
+        with self.assertRaises(LedgerChanged):
+            second.commit(second_state, "risk_day", timezone.now().timestamp(), {}, None, 0)

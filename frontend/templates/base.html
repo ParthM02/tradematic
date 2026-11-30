@@ -1,0 +1,41 @@
+{% load static %}<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Tradematic</title>
+    <link rel="stylesheet" href="{% static 'style.css' %}?v=20261129-technicals1" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside>
+        <a class="brand" href="/"
+          ><span class="mark">✳</span> TRADEMATIC <small> / TERMINAL</small></a
+        >
+        <div class="side-label">WORKSPACE</div>
+        <nav>
+          <a class="{% if active == 'dashboard' %}active{% endif %}" href="/"
+            >▦ <span>Overview</span></a
+          ><a
+            class="{% if active == 'playground' %}active{% endif %}"
+            href="/playground/"
+            >◫ <span>Strategy lab</span></a
+          >
+          <a class="{% if active == 'market_viewer' %}active{% endif %}" href="/market-viewer/">⌁ <span>Market viewer</span></a>
+          <a class="{% if active == 'docs' %}active{% endif %}" href="/docs/">▤ <span>Documentation</span></a>
+        </nav>
+        <div class="side-bottom">
+          <div class="pulse"></div>
+          <div>RESEARCH ENVIRONMENT<small>Local workspace</small></div>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <span>TRADEMATIC <b>/</b> {% block breadcrumb %}{% endblock %}</span
+          ><span class="header-right">◈ &nbsp; RESEARCH TERMINAL</span>
+        </header>
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </body>
+</html>

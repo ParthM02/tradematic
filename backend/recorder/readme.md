@@ -143,6 +143,42 @@ cd ~/tradematic && uv run --frozen --only-group recorder python -m backend.recor
 # detach: Ctrl-b d    reattach: tmux attach -t recorder    stop: Ctrl-c
 ```
 
+## Optional paper strategy worker
+
+The recorder can share its existing Coinbase and Webull updates with a separate paper
+worker. It never submits live orders. The existing recorder runs unchanged unless
+`--paper-strategy` is supplied. To use it on a future start, install both dependency
+groups and make the Neon `DATABASE_URL` available to the process:
+
+```sh
+uv sync --frozen --only-group recorder --only-group paper
+uv run --frozen --only-group recorder --only-group paper python -m backend.recorder --paper-strategy
+```
+
+Apply the frontend database migrations before starting the worker. Configure the Neon
+connection using the project's existing secret handling; do not commit credentials.
+The worker polls the saved strategy assignment every 15 minutes. Starting paper equity
+defaults to $10,000 and can be set with `--paper-capital` when the ledger is first
+created; the poll interval can be changed with `--paper-poll-seconds`. A local lock
+prevents this worker and the standalone runner from running together on the same Pi.
+Stop any older standalone runner before enabling this option.
+
+The worker uses a bounded queue so it cannot block recording. A full queue, detected
+feed loss, or uncertain ledger state pauses paper execution and requires review and a
+worker restart. A Neon outage pauses execution and resumes after a successful poll,
+fresh quotes, and indicator warm-up; events missed during the outage are not replayed.
+Pending orders are retained, and settlements are recovered when possible. The paper
+ledger is shared in Neon, so run only one paper worker across all machines.
+
+Paper fills are an approximation: orders fill no earlier than a later quote, require
+enough displayed size, and use a fixed one-cent fee per contract. Resting limit orders
+require the price to trade through the limit. There are no partial fills or queue-position
+model. Market data is limited to the recorder's existing subscriptions, so hourly rungs
+without a Webull quote cannot trade. Indicators warm up from newly received data, and
+paper P&L shown on the dashboard is realized at settlement. The worker has not been
+benchmarked on the Pi; high event rates or long indicator windows may trigger the
+feed-loss pause.
+
 ## Kalshi maintenance
 
 Webull routes event-contract trading to Kalshi, which pauses trading every Thursday

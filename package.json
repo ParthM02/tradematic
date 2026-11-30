@@ -1,0 +1,12 @@
+{
+  "scripts": {
+    "build": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.8",
+    "@neon/env": "^2.1.11"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

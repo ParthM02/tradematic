@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block breadcrumb %}DOCUMENTATION{% endblock %}
+{% block content %}
+<div class="content docs-page">
+  <div class="eyebrow">TRADEMATIC <span> / </span> DOCUMENTATION</div>
+  <div class="title-row"><div><h1>Strategy scripting<span>.</span></h1><p>Write, validate, and understand your prediction-market strategies.</p></div><span class="badge">◈ &nbsp; LANGUAGE V1</span></div>
+  <div class="docs-layout">
+    <aside class="docs-navigation" aria-label="Documentation sections"><div class="eyebrow">ON THIS PAGE</div><nav><a href="#a-first-script">A first script</a><a href="#required-declarations">Declarations</a><a href="#optional-risk-limits">Risk limits</a><a href="#rules-and-orders">Rules and orders</a><a href="#market-fields">Market fields</a><a href="#values-comparisons-and-conditions">Values and conditions</a><a href="#functions-and-bounded-loops">Functions and loops</a><a href="#indicators">Indicators</a><a href="#more-examples">More examples</a><a href="#script-replay">Script replay</a><a href="#troubleshooting">Troubleshooting</a></nav><a href="/playground/" class="docs-editor-link">Open strategy lab</a></aside>
+    <article class="panel docs-article">{{ content|safe }}</article>
+  </div>
+</div>
+{% endblock %}

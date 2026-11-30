@@ -1,0 +1,437 @@
+import ipaddress
+import json
+import math
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from functools import wraps
+from pathlib import Path
+
+import markdown
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError, connection, transaction
+from django.db.models import Max
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import render
+from django.views.decorators.http import require_http_methods
+
+from frontend import easy_strategy, engine, script_replay, strategy_language
+from frontend import market_viewer as viewer
+from frontend.models import Assignment, PaperAccount, RunnerStatus, SavedStrategy, SavedStrategyVersion
+from frontend.strategy_store import validate_version
+
+
+def local_request(request):
+    try:
+        return ipaddress.ip_address(request.META.get("REMOTE_ADDR", "")).is_loopback
+    except ValueError:
+        return False
+
+
+def database_endpoint(view):
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        try:
+            if connection.vendor != "postgresql" and not getattr(
+                settings, "STRATEGY_ALLOW_SQLITE", False
+            ):
+                return JsonResponse(
+                    {
+                        "error": "Postgres is not configured. Set DATABASE_URL before saving or activating strategies."
+                    },
+                    status=503,
+                )
+            return view(request, *args, **kwargs)
+        except DatabaseError:
+            return JsonResponse({"error": "The strategy database is unavailable."}, status=503)
+
+    return wrapped
+
+
+def dashboard(request):
+    return render(request, "dashboard.html", {"active": "dashboard"})
+
+
+def playground(request):
+    return render(request, "playground.html", {"active": "playground"})
+
+
+@require_http_methods(["GET", "POST"])
+@database_endpoint
+def strategy_versions(request):
+    if not local_request(request):
+        return JsonResponse({"error": "Strategy management is available only locally."}, status=403)
+    owner = "local"
+    if request.method == "GET":
+        try:
+            offset = int(request.GET.get("offset", "0"))
+            if not 0 <= offset <= 1000000:
+                raise ValueError("Invalid offset.")
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "Invalid saved-strategy offset."}, status=400)
+        rows = (
+            SavedStrategyVersion.objects.filter(strategy__owner=owner)
+            .select_related("strategy")
+            .order_by("-created_at", "-id")[offset : offset + 101]
+        )
+        page = list(rows)
+        return JsonResponse(
+            {
+                "versions": [
+                    {
+                        "id": str(v.id),
+                        "name": v.strategy.name,
+                        "version": v.version_number,
+                        "created_at": v.created_at.isoformat(),
+                    }
+                    for v in page[:100]
+                ],
+                "next_offset": offset + 100 if len(page) > 100 else None,
+            }
+        )
+    try:
+        if len(request.body) > 25000:
+            raise ValueError("Script is too large.")
+        payload = json.loads(request.body)
+        if not isinstance(payload, dict):
+            raise TypeError("Expected a JSON object.")
+        artifact = strategy_language.compile_strategy(payload.get("source"))
+        with transaction.atomic():
+            strategy, _ = SavedStrategy.objects.get_or_create(
+                owner=owner, name=artifact["strategy"]["name"]
+            )
+            strategy = SavedStrategy.objects.select_for_update().get(pk=strategy.pk)
+            next_version = (
+                strategy.versions.aggregate(value=Max("version_number"))["value"] or 0
+            ) + 1
+            version = SavedStrategyVersion.objects.create(
+                strategy=strategy,
+                version_number=next_version,
+                artifact=artifact,
+                artifact_sha256=artifact["sha256"],
+                schema_version=artifact["schema_version"],
+                language_version=artifact["language_version"],
+            )
+        return JsonResponse(
+            {"id": str(version.id), "name": strategy.name, "version": next_version}, status=201
+        )
+    except strategy_language.StrategyError as exc:
+        return JsonResponse({"error": f"Line {exc.line}: {exc.message}"}, status=400)
+    except (TypeError, ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid strategy request."}, status=400)
+
+
+@require_http_methods(["GET"])
+@database_endpoint
+def strategy_version(request, version_id):
+    if not local_request(request):
+        return JsonResponse({"error": "Strategy management is available only locally."}, status=403)
+    owner = "local"
+    version = SavedStrategyVersion.objects.filter(pk=version_id, strategy__owner=owner).first()
+    if version is None:
+        return JsonResponse({"error": "Strategy version not found."}, status=404)
+    return JsonResponse({"artifact": version.artifact, "version": version.version_number})
+
+
+@require_http_methods(["POST"])
+@database_endpoint
+def request_assignment(request):
+    if not local_request(request):
+        return JsonResponse({"error": "Strategy management is available only locally."}, status=403)
+    try:
+        if len(request.body) > 1000:
+            raise ValueError("Invalid assignment.")
+        payload = json.loads(request.body)
+        if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+            raise TypeError("Invalid assignment.")
+        version = None
+        if payload["enabled"]:
+            version = SavedStrategyVersion.objects.get(
+                pk=payload.get("version_id"), strategy__owner="local"
+            )
+            validate_version(version)
+        with transaction.atomic():
+            Assignment.objects.get_or_create(pk=1)
+            assignment = Assignment.objects.select_for_update().get(pk=1)
+            assignment.generation += 1
+            assignment.requested_version = version
+            assignment.enabled = payload["enabled"]
+            assignment.save()
+        return JsonResponse({"generation": assignment.generation, "enabled": assignment.enabled})
+    except (ValueError, TypeError, ValidationError, SavedStrategyVersion.DoesNotExist):
+        return JsonResponse({"error": "Invalid or incompatible strategy version."}, status=400)
+
+
+@require_http_methods(["GET"])
+@database_endpoint
+def runner_status(request):
+    if not local_request(request):
+        return JsonResponse({"error": "Runner status is available only locally."}, status=403)
+    assignment = (
+        Assignment.objects.filter(pk=1).select_related("requested_version__strategy").first()
+    )
+    status = RunnerStatus.objects.filter(pk=1).select_related("loaded_version__strategy").first()
+    paper = PaperAccount.objects.filter(pk=1).first()
+    summary = None
+    if paper:
+        try:
+            orders = paper.state["orders"]
+            settled = [o for o in orders if o["status"] == "settled"]
+            realized = sum((Decimal(o["quantity"] if o["side"] == o["outcome"] else 0) - Decimal(o["cost"]) for o in settled), Decimal(0))
+            summary = {"cash": str(Decimal(paper.state["cash"])), "realized_pnl": str(realized), "fills": sum(o["status"] in ("filled", "settled") for o in orders), "pending": sum(o["status"] == "pending" for o in orders), "daily_halted": bool(paper.state["daily_halted"]), "updated_at": paper.updated_at.isoformat()}
+        except (TypeError, ValueError, KeyError, InvalidOperation):
+            summary = {"error": "Paper ledger needs review."}
+    now = datetime.now(UTC)
+    fresh = bool(
+        status
+        and status.last_successful_poll_at
+        and timedelta(0) <= now - status.last_successful_poll_at <= timedelta(minutes=35)
+    )
+    return JsonResponse(
+        {
+            "database": connection.vendor,
+            "paper": summary,
+            "requested": {
+                "enabled": assignment.enabled,
+                "generation": assignment.generation,
+                "name": assignment.requested_version.strategy.name
+                if assignment.requested_version
+                else None,
+                "version": assignment.requested_version.version_number
+                if assignment.requested_version
+                else None,
+            }
+            if assignment
+            else None,
+            "reported": {
+                "state": status.state if fresh else "unknown",
+                "generation": status.observed_generation,
+                "name": status.loaded_version.strategy.name if status.loaded_version else None,
+                "version": status.loaded_version.version_number if status.loaded_version else None,
+                "last_poll": status.last_successful_poll_at.isoformat()
+                if status.last_successful_poll_at
+                else None,
+                "reason": status.reason,
+            }
+            if status
+            else None,
+        }
+    )
+
+
+def replay(request):
+    try:
+        q = request.GET
+        start = datetime.strptime(q.get("start", ""), "%Y-%m-%d").replace(tzinfo=UTC)
+        end = datetime.strptime(q.get("end", ""), "%Y-%m-%d").replace(tzinfo=UTC) + timedelta(
+            days=1
+        )
+        if not 0 < (end - start).days <= 71:
+            raise ValueError("Choose a date range of at most 31 days.")
+
+        def number(key, default, low, high, integer=False):
+            value = float(q.get(key, default))
+            if (
+                not math.isfinite(value)
+                or not low <= value <= high
+                or (integer and not value.is_integer())
+            ):
+                raise ValueError(f"Invalid {key.replace('_', ' ')}.")
+            return int(value) if integer else value
+
+        assets = q.getlist("asset") or ["BTC"]
+        if len(set(assets)) != len(assets) or any(
+            asset not in ("BTC", "ETH", "SOL") for asset in assets
+        ):
+            raise ValueError("Invalid asset selection.")
+        capital = number("capital", 10000, 100, 10000000)
+        params = {"capital": capital / len(assets)}
+        mode = q.get("mode")
+        if mode == "coin":
+            params.update(
+                lookback=number("lookback", 5, 1, 1440, True),
+                threshold=number("threshold", 0.05, 0, 50),
+                allocation=number("allocation", 100, 1, 100),
+                fee=number("fee", 10, 0, 1000),
+                rule=q.get("rule", "momentum"),
+                stop_loss=number("stop_loss", 0, 0, 100),
+                take_profit=number("take_profit", 0, 0, 1000),
+                max_hold=number("max_hold", 0, 0, 10080, True),
+                cooldown=number("cooldown", 0, 0, 1440, True),
+            )
+            if params["rule"] not in ("momentum", "reversion"):
+                raise ValueError("Invalid strategy.")
+            runner = engine.coin
+        elif mode == "prediction":
+            if (end - start).days > 7:
+                raise ValueError("Prediction replay supports at most seven UTC days.")
+            source = easy_strategy.builder_source(q)
+            artifact = strategy_language.compile_strategy(source)
+            fee_model = q.get("fee_model", "fixed")
+            if fee_model not in ("fixed", "kalshi", "polymarket"):
+                raise ValueError("Invalid fee model.")
+            result = script_replay.run(
+                artifact,
+                start,
+                end,
+                capital,
+                number("contract_fee", 1, 0, 100),
+                book_age_ms=int(number("max_age", 10, 0.1, 300) * 1000),
+                spot_age_ms=int(number("spot_max_age", 10, 0.1, 300) * 1000),
+                latency_ms=number("latency", 0, 0, 60000, True),
+                settlement_delay_ms=number("settlement_delay", 0, 0, 604800, True) * 1000,
+                fee_model=fee_model,
+            )
+            return JsonResponse(result)
+        else:
+            raise ValueError("Invalid market type.")
+        start_ms, end_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+        results = []
+        for asset in assets:
+            try:
+                result = runner({**params, "asset": asset}, start_ms, end_ms)
+            except ValueError as exc:
+                raise ValueError(f"{asset}: {exc}") from exc
+            result["detail"] = f"{asset}: {result['detail']}"
+            results.append(result)
+        return JsonResponse(engine.combine(results, capital, start_ms, end_ms))
+    except (ValueError, OSError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+
+
+def market_viewer(request):
+    return render(request, "market_viewer.html", {"active": "market_viewer"})
+
+
+def market_list(request):
+    try:
+        return JsonResponse(
+            {
+                "markets": viewer.list_markets(
+                    request.GET.get("asset", "BTC"),
+                    request.GET.get("duration", "15m"),
+                    request.GET.get("date", ""),
+                )
+            }
+        )
+    except (ValueError, OSError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+
+
+def market_series(request):
+    try:
+        return JsonResponse(
+            viewer.series(
+                request.GET.get("asset", "BTC"),
+                request.GET.get("duration", "15m"),
+                request.GET.get("date", ""),
+                request.GET.get("ticker", ""),
+            )
+        )
+    except (ValueError, OSError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+
+
+def compile_script(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required."}, status=405)
+    if len(request.body) > 25000:
+        return JsonResponse({"error": "Request is too large."}, status=400)
+    try:
+        payload = json.loads(request.body)
+        if not isinstance(payload, dict):
+            return JsonResponse({"error": "Expected a JSON object."}, status=400)
+        return JsonResponse({"artifact": strategy_language.compile_strategy(payload.get("source"))})
+    except strategy_language.StrategyError as exc:
+        return JsonResponse(
+            {"error": exc.message, "line": exc.line, "column": exc.column}, status=400
+        )
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON request."}, status=400)
+
+
+def documentation(request):
+    guide = Path(__file__).parent / "STRATEGY_SCRIPTING.md"
+    text = guide.read_text(encoding="utf-8").replace("../SCRIPTING_SPEC.md", "/docs/spec/")
+    renderer = markdown.Markdown(extensions=["fenced_code", "tables", "toc"])
+    content = renderer.convert(text)
+    return render(request, "docs.html", {"active": "docs", "content": content})
+
+
+def scripting_spec(request):
+    path = Path(__file__).resolve().parent.parent / "SCRIPTING_SPEC.md"
+    return HttpResponse(path.read_text(encoding="utf-8"), content_type="text/plain; charset=utf-8")
+
+
+def replay_script(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required."}, status=405)
+    if len(request.body) > 25000:
+        return JsonResponse({"error": "Request is too large."}, status=400)
+    try:
+        payload = json.loads(request.body)
+        if not isinstance(payload, dict):
+            return JsonResponse({"error": "Expected a JSON object."}, status=400)
+        start = datetime.strptime(payload.get("start", ""), "%Y-%m-%d").replace(tzinfo=UTC)
+        end = datetime.strptime(payload.get("end", ""), "%Y-%m-%d").replace(tzinfo=UTC) + timedelta(
+            days=1
+        )
+        if not 0 < (end - start).days <= 7:
+            raise ValueError("Choose a range of at most seven UTC days.")
+        capital = float(payload.get("capital", 10000))
+        fee = float(payload.get("fee", 1))
+        book_age = float(payload.get("book_age", 2))
+        spot_age = float(payload.get("spot_age", 10))
+        latency = float(payload.get("latency", 0))
+        settlement_delay = float(payload.get("settlement_delay", 0))
+        fee_model = payload.get("fee_model", "fixed")
+        if (
+            not math.isfinite(capital)
+            or not 100 <= capital <= 10000000
+            or not math.isfinite(fee)
+            or not 0 <= fee <= 100
+            or not math.isfinite(book_age)
+            or not 0.1 <= book_age <= 300
+            or not math.isfinite(spot_age)
+            or not 0.1 <= spot_age <= 300
+            or not math.isfinite(latency)
+            or not 0 <= latency <= 60000
+            or not latency.is_integer()
+            or not math.isfinite(settlement_delay)
+            or not 0 <= settlement_delay <= 604800
+            or not settlement_delay.is_integer()
+            or fee_model not in ("fixed", "kalshi", "polymarket")
+        ):
+            raise ValueError(
+                "Invalid replay setting; check capital, fees, ages, latency, and settlement delay."
+            )
+        artifact = strategy_language.compile_strategy(payload.get("source"))
+        return JsonResponse(
+            script_replay.run(
+                artifact,
+                start,
+                end,
+                capital,
+                fee,
+                book_age_ms=int(book_age * 1000),
+                spot_age_ms=int(spot_age * 1000),
+                latency_ms=int(latency),
+                settlement_delay_ms=int(settlement_delay) * 1000,
+                fee_model=fee_model,
+            )
+        )
+    except strategy_language.StrategyError as exc:
+        return JsonResponse(
+            {"error": f"Line {exc.line}, column {exc.column}: {exc.message}"}, status=400
+        )
+    except (ValueError, TypeError, OSError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+
+
+def builder_script(request):
+    try:
+        source = easy_strategy.builder_source(request.GET)
+        strategy_language.compile_strategy(source)
+        return JsonResponse({"source": source})
+    except (ValueError, TypeError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)

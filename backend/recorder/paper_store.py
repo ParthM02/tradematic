@@ -1,0 +1,78 @@
+"""Transactional persistence for paper state and its audit events."""
+
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+
+from django.db import transaction
+
+from frontend.models import Assignment, PaperAccount, PaperEvent
+
+from .paper_strategy import initial_state
+
+
+class AssignmentChanged(ValueError):
+    pass
+
+
+class LedgerChanged(ValueError):
+    pass
+
+
+class PaperStore:
+    def __init__(self, starting_equity):
+        try:
+            amount = Decimal(str(starting_equity))
+        except InvalidOperation as exc:
+            raise ValueError("Invalid paper starting equity.") from exc
+        if not amount.is_finite() or not Decimal(1) <= amount <= Decimal(10000000):
+            raise ValueError("Paper starting equity must be between 1 and 10,000,000 USD.")
+        self.starting_equity = str(amount)
+        self.revision = None
+
+    def load(self):
+        with transaction.atomic():
+            account, _ = PaperAccount.objects.get_or_create(
+                pk=1, defaults={"state": initial_state(self.starting_equity)}
+            )
+            account = PaperAccount.objects.select_for_update().get(pk=account.pk)
+            state = account.state
+            if not isinstance(state, dict) or state.get("schema") != 1:
+                raise ValueError("Paper ledger needs review.")
+            revision = account.revision
+        self.revision = revision
+        return state
+
+    def commit(self, state, kind, now, data, version_id, generation):
+        with transaction.atomic():
+            if kind == "order":
+                assignment = Assignment.objects.select_for_update().filter(pk=1).first()
+                if (
+                    not assignment
+                    or not assignment.enabled
+                    or assignment.generation != generation
+                    or str(assignment.requested_version_id) != str(version_id)
+                ):
+                    raise AssignmentChanged("Strategy assignment changed; paper execution paused.")
+            account = PaperAccount.objects.select_for_update().get(pk=1)
+            if self.revision is None or account.revision != self.revision:
+                raise LedgerChanged("Paper ledger changed; reload before continuing.")
+            order_id = data.get("order_id")
+            if order_id:
+                order = next(
+                    (item for item in state.get("orders", []) if item.get("id") == order_id), None
+                )
+                if order:
+                    version_id = order.get("version_id")
+            if kind == "settlement":
+                version_id = None  # One settlement may cover orders from several versions.
+            account.state = state
+            account.revision += 1
+            account.save(update_fields=["state", "revision", "updated_at"])
+            PaperEvent.objects.create(
+                strategy_version_id=version_id,
+                kind=kind,
+                event_at=datetime.fromtimestamp(now, UTC),
+                data=data,
+            )
+            revision = account.revision
+        self.revision = revision
