@@ -31,6 +31,21 @@ def processing_error(exc):
     )
 
 
+def consume_startup_backlog(engine, event):
+    """Discard stale startup ticks only when no paper order or position can be affected."""
+    if any(order.get("status") in {"pending", "filled"} for order in engine.state["orders"]):
+        return False
+    stream, _, kind, _, _ = event
+    if (stream == "markets" and kind == "market") or (stream == "webull" and kind == "notice"):
+        allowed, ledger_online = engine.allowed, engine.ledger_online
+        engine.allowed = engine.ledger_online = False
+        try:
+            engine.process(*event)
+        finally:
+            engine.allowed, engine.ledger_online = allowed, ledger_online
+    return True
+
+
 def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
     from backend.recorder.paper_lock import runner_lock
 
@@ -70,6 +85,8 @@ def _run(events, lost, stop, interval, capital):
     failure_reason = "Paper feed handoff failed; inspect recorder logs."
     reordered = []
     sequence = itertools.count()
+    catching_up = True
+    skipped_startup = 0
 
     def recover_settlements():
         while not stop.wait(30):
@@ -161,6 +178,17 @@ def _run(events, lost, stop, interval, capital):
                             "last_successful_poll_at": timezone.now(),
                         },
                     )
+                if (
+                    catching_up
+                    and not lost.is_set()
+                    and not any(
+                        order.get("status") in {"pending", "filled"}
+                        for order in engine.state["orders"]
+                    )
+                ):
+                    # Do the initial risk-day write before consuming live ticks; a slow
+                    # database round trip must not immediately age the feed backlog.
+                    engine.check_day(time.time())
                 connection.close()
             except Exception:  # noqa: BLE001 - protect recorder and do not log database credentials.
                 if engine:
@@ -197,7 +225,41 @@ def _run(events, lost, stop, interval, capital):
             received, _, event = heapq.heappop(reordered)
             if not engine:
                 continue
-            if time.time_ns() - received > 2000000000 and engine.allowed:
+            if catching_up and time.time_ns() - received <= 2000000000:
+                catching_up = False
+                if skipped_startup:
+                    log.info(
+                        "Skipped %d stale startup events; waiting for fresh market data",
+                        skipped_startup,
+                    )
+            if catching_up:
+                try:
+                    if consume_startup_backlog(engine, event):
+                        skipped_startup += 1
+                        continue
+                except Exception as exc:  # noqa: BLE001 - uncertain startup feed state is unsafe.
+                    failure_reason = processing_error(exc)
+                    log.error("%s Stream: %s; event: %s.", failure_reason, event[0], event[2])
+                    engine.pause()
+                    engine.ledger_online = False
+                    lost.set()
+                    connection.close()
+                    break
+                # Outstanding orders or positions could have been affected by the gap.
+                engine.pause()
+                engine.ledger_online = False
+                failure_reason = (
+                    "Stale startup feed with open paper orders or positions; review the ledger."
+                )
+                log.error("%s", failure_reason)
+                lost.set()
+                break
+            if time.time_ns() - received > 2000000000 and (
+                engine.allowed
+                or any(
+                    order.get("status") in {"pending", "filled"} for order in engine.state["orders"]
+                )
+            ):
                 # Never make paper decisions using a delayed backlog as though it were live.
                 engine.pause()
                 engine.ledger_online = False

@@ -167,6 +167,9 @@ The worker uses a bounded queue so it cannot block recording. A full queue, dete
 feed loss, or uncertain ledger state pauses paper execution and requires review and a
 worker restart. A Neon outage pauses execution and resumes after a successful poll,
 fresh quotes, and indicator warm-up; events missed during the outage are not replayed.
+At startup, stale queued ticks are discarded only if there are no pending or filled
+paper orders; indicators then warm up from fresh events. If orders or positions are
+outstanding when the startup feed is stale, execution pauses for ledger review.
 Pending orders are retained, and settlements are recovered when possible. The paper
 ledger is shared in Neon, so run only one paper worker across all machines.
 

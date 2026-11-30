@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from backend.recorder.paper_strategy import History, PaperEngine, initial_state, timestamp
+from backend.recorder.paper_worker import consume_startup_backlog
 from frontend.strategy_language import compile_strategy
 
 SOURCE = """strategy "Paper test"
@@ -158,6 +159,41 @@ def test_zero_drop_notice_keeps_quotes_and_strategy_active():
     )
     assert engine.allowed
     assert engine.markets["KXBTC15M-TEST"]["quote"] is not None
+
+
+def test_startup_backlog_discards_quotes_without_trading_and_retains_market_metadata():
+    writes = []
+    engine = PaperEngine(initial_state("100"), lambda *args: writes.append(args))
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    start = 1800000000
+    assert consume_startup_backlog(
+        engine, ("markets", "kalshi", "market", market(start), start * 10**9)
+    )
+    assert consume_startup_backlog(
+        engine, ("webull", "webull", "event-quote", book(), (start + 1) * 10**9)
+    )
+    assert "KXBTC15M-TEST" in engine.markets
+    assert "quote" not in engine.markets["KXBTC15M-TEST"]
+    assert engine.allowed and engine.ledger_online and not writes
+    assert not engine.state["orders"]
+
+
+@pytest.mark.parametrize("status", ["pending", "filled"])
+def test_startup_backlog_with_outstanding_orders_requires_review(status):
+    state = initial_state("100")
+    state["orders"] = [{"status": status}]
+    engine = PaperEngine(state, lambda *args: None)
+    assert not consume_startup_backlog(
+        engine, ("webull", "webull", "event-quote", book(), 1800000000 * 10**9)
+    )
+
+
+def test_startup_backlog_does_not_ignore_webull_drop_notice():
+    engine = PaperEngine(initial_state(), lambda *args: None)
+    with pytest.raises(ValueError, match="unrecognized notice"):
+        consume_startup_backlog(
+            engine, ("webull", "webull", "notice", {"type": "1001", "drop": 2}, 1800000000 * 10**9)
+        )
 
 
 @pytest.mark.parametrize(
