@@ -189,14 +189,26 @@ class PaperEngine:
             for history in self.spot_history.values():
                 history.clear()
             return
-        if stream == "webull" and kind in {"disconnected", "notice"}:
+        if stream == "webull" and kind == "notice":
+            # Type 1001 reports feed counters. A zero drop count is informational.
+            # Unknown or malformed notices remain a safety stop.
+            drop = data.get("drop") if isinstance(data, dict) else None
+            notice_type = data.get("type") if isinstance(data, dict) else None
+            if str(notice_type) == "1001" and not isinstance(drop, bool) and drop in (0, "0"):
+                return
+            self.pause()
             for market in self.markets.values():
                 market.pop("quote", None)
             for history in self.history.values():
                 history.book.clear()
-            if kind == "notice":
-                self.pause()
-                raise ValueError("Webull reported dropped data; paper execution paused.")
+            raise ValueError(
+                "Webull reported drops or an unrecognized notice; paper execution paused."
+            )
+        if stream == "webull" and kind == "disconnected":
+            for market in self.markets.values():
+                market.pop("quote", None)
+            for history in self.history.values():
+                history.book.clear()
             return
         if stream == "markets" and kind == "market":
             ticker = data.get("ticker", "")

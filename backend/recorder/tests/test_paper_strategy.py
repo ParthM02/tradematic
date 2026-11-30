@@ -141,10 +141,41 @@ def test_feed_loss_pauses_paper_strategy_without_cancelling_order():
         start + 1,
     )
     send(engine, "webull", "event-quote", book(), start + 2)
-    with pytest.raises(ValueError, match="dropped data"):
-        send(engine, "webull", "notice", {}, start + 3)
+    with pytest.raises(ValueError, match="drops or an unrecognized notice"):
+        send(engine, "webull", "notice", {"type": "1001", "drop": 1}, start + 3)
     assert not engine.allowed
     assert engine.state["orders"][0]["status"] == "pending"
+
+
+def test_zero_drop_notice_keeps_quotes_and_strategy_active():
+    engine = PaperEngine(initial_state("100"), lambda *args: None)
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    start = 1800000000
+    send(engine, "markets", "market", market(start), start)
+    send(engine, "webull", "event-quote", book(), start + 1)
+    send(
+        engine, "webull", "notice", {"drop": 0, "rtt": 44, "sent": 10364, "type": "1001"}, start + 2
+    )
+    assert engine.allowed
+    assert engine.markets["KXBTC15M-TEST"]["quote"] is not None
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        {},
+        {"type": "1001"},
+        {"type": "1001", "drop": False},
+        {"type": "other", "drop": 0},
+        {"type": "1001", "drop": -1},
+    ],
+)
+def test_unknown_or_invalid_notices_pause(notice):
+    engine = PaperEngine(initial_state("100"), lambda *args: None)
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    with pytest.raises(ValueError, match="unrecognized notice"):
+        send(engine, "webull", "notice", notice, 1800000000)
+    assert not engine.allowed
 
 
 def test_exposure_and_daily_loss_limits_are_enforced():

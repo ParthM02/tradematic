@@ -13,7 +13,7 @@ log = logging.getLogger("recorder.paper")
 
 PAPER_ERRORS = {
     "Out-of-order feed update; paper execution paused.",
-    "Webull reported dropped data; paper execution paused.",
+    "Webull reported drops or an unrecognized notice; paper execution paused.",
     "Contract metadata changed; paper execution paused.",
     "Paper settlement unavailable; review required.",
     "Paper indicator history capacity exceeded.",
