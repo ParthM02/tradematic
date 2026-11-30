@@ -80,6 +80,40 @@ def test_recorder_shutdown_stops_a_running_upload(tmp_path, monkeypatch):
     assert "last_failure" not in up.state()  # a stop is not counted as a failure
 
 
+def test_upload_wait_reaps_child_after_termination_timeout(tmp_path, monkeypatch):
+    up = AutoUpload(tmp_path, None, FakeWriter(), LOG)
+
+    async def run():
+        exited = asyncio.Event()
+
+        class StubbornProcess:
+            killed = False
+
+            async def wait(self):
+                await exited.wait()
+                return -9
+
+            def kill(self):
+                self.killed = True
+                exited.set()
+
+        proc = StubbornProcess()
+        up.proc = proc
+        monkeypatch.setattr(up, "terminate", lambda: None)
+        original_wait_for = asyncio.wait_for
+
+        async def short_wait(awaitable, timeout):
+            return await original_wait_for(awaitable, 0.01)
+
+        monkeypatch.setattr(autoupload.asyncio, "wait_for", short_wait)
+        stop = asyncio.Event()
+        stop.set()
+        assert await up._wait(stop) is None
+        assert proc.killed
+
+    asyncio.run(run())
+
+
 def test_upload_runs_in_its_own_session(tmp_path, monkeypatch):
     """Ctrl-C goes to the terminal's foreground process group; the upload is not in it."""
     fake_upload(monkeypatch, "import time; time.sleep(1)")

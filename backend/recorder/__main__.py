@@ -26,6 +26,7 @@ import signal
 import time
 
 from . import autoupload, coinbase, exchange
+from .background import call as background_call
 from .config import REPO_ROOT, from_env, load_env_file
 from .discovery import Universe
 from .settlements import SettlementTracker
@@ -99,7 +100,7 @@ async def discovery_loop(cfg, universe, writer, webull, tracker, stop):
     errors = ErrorLog("contract discovery")
     while not stop.is_set():
         try:
-            by_series = await asyncio.to_thread(universe.fetch)
+            by_series = await background_call(universe.fetch)
             added, removed, new_records = universe.refresh(by_series)
             for m in new_records:
                 writer.write("markets", "kalshi", "market", m)
@@ -115,7 +116,7 @@ async def discovery_loop(cfg, universe, writer, webull, tracker, stop):
                 writer.write("health", "recorder", "universe",
                              {"added": added, "removed": removed, "size": len(universe.markets)})
                 log.debug("universe +%d -%d = %d", len(added), len(removed), len(universe.markets))
-            await asyncio.to_thread(webull.set_desired, set(universe.markets))
+            await background_call(webull.set_desired, set(universe.markets))
             errors.ok()
         except Exception as e:  # noqa: BLE001 - keep recording through API hiccups
             writer.write("health", "recorder", "discovery_error", {"error": repr(e)[:1000]})
@@ -125,7 +126,7 @@ async def discovery_loop(cfg, universe, writer, webull, tracker, stop):
 
 async def settlement_loop(tracker, stop):
     while not stop.is_set():
-        await asyncio.to_thread(tracker.poll)
+        await background_call(tracker.poll)
         await _sleep(stop, 30)
 
 
@@ -156,7 +157,12 @@ async def webull_supervisor(slot, maint, universe, writer, stop, first=60, cap=9
             return
         got_data = slot.got_data()
         reason = slot.reason or "streaming stopped"
-        slot.stop()
+        try:
+            await asyncio.wait_for(background_call(slot.stop), timeout=5)
+        except TimeoutError:
+            log.error("Webull disconnect stalled; recorder continues without reconnecting until restart")
+            await stop.wait()
+            return
         if maint.quiet():
             log.info("Webull %s during Kalshi maintenance (%s); reconnecting when it ends",
                      reason, ", ".join(maint.reasons()))
@@ -287,30 +293,58 @@ async def main_async(cfg, use_webull, seconds, env_file=None, paper_strategy=Fal
         asyncio.create_task(health_loop(cfg, writer, universe, webull, tracker, maint, stop)),
         asyncio.create_task(webull_supervisor(webull, maint, universe, writer, stop)),
     ]
-    uploader = None
+    uploader = upload_task = None
     if env_file is not None and autoupload.enabled():
         uploader = autoupload.AutoUpload(cfg.data_dir, env_file, writer, log, cfg.upload_time)
-        tasks.append(asyncio.create_task(uploader.run(stop, _sleep)))
+        upload_task = asyncio.create_task(uploader.run(stop, _sleep))
+        tasks.append(upload_task)
         log.info("daily Kaggle upload at %s local time -> %s", cfg.upload_time,
                  os.environ.get("KAGGLE_DATASET"))
     if seconds:
         loop.call_later(seconds, stop.set)
     await stop.wait()
-    webull.stop()
+    log.info("stopping recorder; disconnecting feeds")
+    try:
+        await asyncio.wait_for(background_call(webull.stop), timeout=5)
+    except TimeoutError:
+        log.warning("Webull disconnect did not finish within 5 seconds; continuing shutdown")
+    if hasattr(writer, "feed"):
+        writer.feed.stop()
+    for task in tasks:
+        if task is not upload_task:
+            task.cancel()
+    await asyncio.gather(*(task for task in tasks if task is not upload_task), return_exceptions=True)
     if paper_process is not None:
         paper_stop.set()
-        await asyncio.to_thread(paper_process.join, 5)
+        await background_call(paper_process.join, 5)
         if paper_process.is_alive():
             paper_process.terminate()
-            await asyncio.to_thread(paper_process.join, 2)
+            await background_call(paper_process.join, 2)
+        if paper_process.is_alive():
+            log.warning("paper worker did not stop after termination; killing it")
+            paper_process.kill()
+            await background_call(paper_process.join, 2)
         paper_events.cancel_join_thread()
         paper_events.close()
-    if uploader is not None:
-        uploader.terminate()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    if upload_task is not None:
+        try:
+            await asyncio.wait_for(asyncio.shield(upload_task), timeout=17)
+        except TimeoutError:
+            log.warning("upload did not stop in time; terminating it")
+            uploader.terminate()
+            if uploader.proc is not None and uploader.proc.returncode is None:
+                try:
+                    uploader.proc.kill()
+                except ProcessLookupError:
+                    pass
+            upload_task.cancel()
+            await asyncio.gather(upload_task, return_exceptions=True)
+        except Exception as exc:  # noqa: BLE001 - finish flushing recorder data.
+            log.warning("upload shutdown failed (%s)", type(exc).__name__)
     writer.write("health", "recorder", "stop", {"pending_settlements": len(tracker.pending),
                                                 "webull_restarts": webull.restarts})
-    writer.close()
+    if not writer.close():
+        log.error("recorder writer did not finish flushing; the current file may have an incomplete tail")
     log.info("stopped; records written: %d", sum(writer.counts.values()))
 
 

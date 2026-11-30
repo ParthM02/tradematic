@@ -131,14 +131,14 @@ def quiet_intervals(health_records):
 
 async def run(state, writer, stop, sleep, log, status_seconds=60, schedule_seconds=6 * 3600):
     """Poll Kalshi status/schedule and write a `maintenance` event whenever quiet changes."""
-    import asyncio
+    from .background import call
 
     next_schedule = 0.0
     while not stop.is_set():
         now = time.time()
         if now >= next_schedule:
             try:
-                sched = await asyncio.to_thread(kalshi_get, "/exchange/schedule")
+                sched = await call(kalshi_get, "/exchange/schedule")
                 before = state.announced
                 state.update_schedule(sched)
                 if state.announced != before:
@@ -149,7 +149,7 @@ async def run(state, writer, stop, sleep, log, status_seconds=60, schedule_secon
                 next_schedule = now + 600
                 log.debug("exchange schedule unavailable: %r", e)
         try:
-            state.update_status(await asyncio.to_thread(kalshi_get, "/exchange/status"))
+            state.update_status(await call(kalshi_get, "/exchange/status"))
         except Exception as e:  # noqa: BLE001 - non-200 is not a pause (Kalshi docs)
             log.debug("exchange status unavailable: %r", e)
         reasons = state.reasons()

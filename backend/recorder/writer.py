@@ -67,6 +67,8 @@ class RecordWriter:
         self.dropped = 0
         self._files = {}
         self._thread = threading.Thread(target=self._run, name="record-writer", daemon=True)
+        self._state_lock = threading.Lock()
+        self._accepting = True
 
     def start(self):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -75,14 +77,24 @@ class RecordWriter:
 
     def write(self, stream, src, kind, data, recv_ns=None):
         rec = {"recv_ns": recv_ns or time.time_ns(), "src": src, "type": kind, "data": data}
-        try:
-            self.q.put_nowait((stream, rec))
-        except queue.Full:
-            self.dropped += 1  # reported in health; never block the network threads
+        with self._state_lock:
+            if not self._accepting:
+                return
+            try:
+                self.q.put_nowait((stream, rec))
+            except queue.Full:
+                self.dropped += 1  # reported in health; never block the network threads
 
     def close(self, timeout=10):
-        self.q.put(_STOP)
-        self._thread.join(timeout)
+        with self._state_lock:
+            self._accepting = False
+        deadline = time.monotonic() + timeout
+        try:
+            self.q.put(_STOP, timeout=max(0, deadline - time.monotonic()))
+        except queue.Full:
+            return False
+        self._thread.join(max(0, deadline - time.monotonic()))
+        return not self._thread.is_alive()
 
     def _handle(self, stream, recv_ns):
         path = hour_path(self.root, stream, recv_ns)

@@ -6,6 +6,7 @@ import logging
 import os
 import queue
 import re
+import signal
 import threading
 import time
 
@@ -33,6 +34,8 @@ def processing_error(exc):
 def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
     from backend.recorder.paper_lock import runner_lock
 
+    # The parent coordinates shutdown; terminal Ctrl-C targets the whole process group.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         with runner_lock(lock_path):
             _run(events, lost, stop, interval, capital)

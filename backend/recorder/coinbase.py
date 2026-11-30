@@ -61,5 +61,8 @@ async def run(products, writer, stop: asyncio.Event):
             if stop.is_set():
                 break
             writer.write(STREAM, "coinbase", "disconnected", {"error": repr(e)[:500], "retry_in": backoff})
-            await asyncio.sleep(backoff)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=backoff)
+            except TimeoutError:
+                pass
             backoff = min(backoff * 2, 60)

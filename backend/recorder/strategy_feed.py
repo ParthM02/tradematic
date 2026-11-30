@@ -1,6 +1,7 @@
 """Best-effort, non-blocking feed handoff; the recorder remains authoritative."""
 
 import queue
+import threading
 import time
 
 
@@ -26,17 +27,26 @@ class StrategyFeed:
         self.output = output
         self.lost = lost
         self.dropped = 0
+        self._lock = threading.Lock()
+        self._accepting = True
+
+    def stop(self):
+        with self._lock:
+            self._accepting = False
 
     def publish(self, stream, src, kind, data, recv_ns=None):
         if not relevant(stream, src, kind):
             return
-        try:
-            self.output.put_nowait(
-                (stream, src, kind, data, recv_ns if recv_ns is not None else time.time_ns())
-            )
-        except (queue.Full, OSError, ValueError):
-            self.dropped += 1
-            self.lost.set()
+        with self._lock:
+            if not self._accepting:
+                return
+            try:
+                self.output.put_nowait(
+                    (stream, src, kind, data, recv_ns if recv_ns is not None else time.time_ns())
+                )
+            except (queue.Full, OSError, ValueError):
+                self.dropped += 1
+                self.lost.set()
 
 
 class StrategyWriter:

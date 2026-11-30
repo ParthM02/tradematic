@@ -119,7 +119,7 @@ class AutoUpload:
         self.log.warning("stopping Kaggle upload (%s); it will run again later", reason)
         self.terminate()
         try:
-            await asyncio.wait_for(done, 15)
+            await asyncio.wait_for(asyncio.shield(done), 15)
         except TimeoutError:
             self.proc.kill()
             await done
