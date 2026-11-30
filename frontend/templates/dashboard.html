@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block breadcrumb %}OVERVIEW{% endblock %}{% block content %}
+{% extends 'base.html' %}{% block breadcrumb %}DASHBOARD{% endblock %}{% block content %}
 <div class="content">
   <div class="eyebrow">SYSTEM OVERVIEW <span> / </span> RASPBERRY PI</div>
   <div class="title-row">
@@ -53,6 +53,7 @@
           <div class="eyebrow">INFRASTRUCTURE</div>
           <h2>System status</h2>
         </div>
+        <button class="quiet-button" id="refresh-runner" type="button" title="Fetch the latest report from Neon; this does not trigger a Pi poll">Refresh</button>
       </div>
       <div class="status-row">
         <span>Raspberry Pi</span><b id="pi-state">Checking…</b>
@@ -84,8 +85,12 @@
 <script>
 async function refreshRunnerStatus() {
   const database = document.getElementById('database-state');
+  const button = document.getElementById('refresh-runner');
+  if (button.disabled) return;
+  button.disabled = true;
+  button.textContent = 'Refreshing…';
   try {
-    const response = await fetch('/api/runner/status/');
+    const response = await fetch('/api/runner/status/', {cache: 'no-store'});
     if (!response.ok) throw new Error();
     const data = await response.json();
     database.textContent = data.database === 'postgresql' ? 'Postgres connected' : 'Local database';
@@ -109,8 +114,15 @@ async function refreshRunnerStatus() {
     document.getElementById('pi-state').textContent = 'Unknown';
     document.getElementById('requested-state').textContent = 'Unknown';
     document.getElementById('runner-detail').textContent = 'Runner status unavailable';
+    document.getElementById('runner-message').textContent = 'Could not refresh the latest status. Try again.';
+    document.getElementById('connection-badge').textContent = 'STATUS UNAVAILABLE';
+    document.getElementById('device-metric').textContent = 'Unknown';
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Refresh';
   }
 }
+document.getElementById('refresh-runner').addEventListener('click', refreshRunnerStatus);
 refreshRunnerStatus();
 setInterval(refreshRunnerStatus, 900000);
 </script>

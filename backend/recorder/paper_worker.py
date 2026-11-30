@@ -46,6 +46,34 @@ def consume_startup_backlog(engine, event):
     return True
 
 
+def poll_unchanged(generation, version_id, results):
+    """Check an already-loaded assignment without blocking tick processing."""
+    from django.db import connection
+    from django.utils import timezone
+
+    from frontend.models import Assignment, RunnerStatus
+
+    try:
+        assignment = Assignment.objects.filter(pk=1).first()
+        current_generation = assignment.generation if assignment else 0
+        current_version = (
+            str(assignment.requested_version_id)
+            if assignment and assignment.enabled and assignment.requested_version_id
+            else None
+        )
+        if current_generation != generation or current_version != version_id:
+            results.put("changed")
+            return
+        updated = RunnerStatus.objects.filter(pk=1, observed_generation=generation).update(
+            last_successful_poll_at=timezone.now()
+        )
+        results.put("unchanged" if updated else "changed")
+    except Exception:  # noqa: BLE001 - database details can contain credentials.
+        results.put("error")
+    finally:
+        connection.close()
+
+
 def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
     from backend.recorder.paper_lock import runner_lock
 
@@ -87,6 +115,11 @@ def _run(events, lost, stop, interval, capital):
     sequence = itertools.count()
     catching_up = True
     skipped_startup = 0
+    poll_results = queue.Queue()
+    poll_in_flight = False
+    poll_started = 0.0
+    poll_timed_out = False
+    needs_reload = True
 
     def recover_settlements():
         while not stop.wait(30):
@@ -118,8 +151,46 @@ def _run(events, lost, stop, interval, capital):
         target=recover_settlements, name="paper-settlement-recovery", daemon=True
     ).start()
     while not stop.is_set():
-        if time.monotonic() >= next_poll:
+        if poll_in_flight:
+            if not poll_timed_out and time.monotonic() - poll_started > 10:
+                engine.pause()
+                engine.ledger_online = False
+                offline_at = offline_at or time.time()
+                needs_reload = True
+                poll_timed_out = True
+                log.warning(
+                    "Paper assignment poll is taking over 10 seconds; paper execution paused"
+                )
+            try:
+                poll_result = poll_results.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                poll_in_flight = False
+                if poll_timed_out:
+                    needs_reload = True
+                    next_poll = time.monotonic()
+                if poll_result == "error":
+                    engine.pause()
+                    engine.ledger_online = False
+                    offline_at = offline_at or time.time()
+                elif poll_result == "changed":
+                    engine.pause()
+                    needs_reload = True
+                    next_poll = time.monotonic()
+        if not poll_in_flight and time.monotonic() >= next_poll:
             next_poll = time.monotonic() + interval
+            if engine and engine.ledger_online and not lost.is_set() and not needs_reload:
+                poll_in_flight = True
+                poll_started = time.monotonic()
+                poll_timed_out = False
+                threading.Thread(
+                    target=poll_unchanged,
+                    args=(engine.generation, engine.version_id, poll_results),
+                    name="paper-assignment-poll",
+                    daemon=True,
+                ).start()
+                continue
             try:
                 state = store.load()
                 if engine is None:
@@ -128,6 +199,8 @@ def _run(events, lost, stop, interval, capital):
                     engine.state = state
                 if offline_at is not None and not lost.is_set():
                     # Fresh quotes and indicator warm-up are required after a database outage.
+                    catching_up = True
+                    skipped_startup = 0
                     engine.spot.clear()
                     for market in engine.markets.values():
                         market.pop("quote", None)
@@ -168,6 +241,7 @@ def _run(events, lost, stop, interval, capital):
                             status, reason = "error", "Strategy validation failed."
                     engine.set_strategy(artifact, str(version.id) if version else None, generation)
                     engine.ledger_online = not lost.is_set()
+                    needs_reload = False
                     RunnerStatus.objects.update_or_create(
                         pk=1,
                         defaults={
@@ -191,6 +265,7 @@ def _run(events, lost, stop, interval, capital):
                     engine.check_day(time.time())
                 connection.close()
             except Exception:  # noqa: BLE001 - protect recorder and do not log database credentials.
+                needs_reload = True
                 if engine:
                     engine.pause()
                     engine.ledger_online = False
@@ -211,8 +286,13 @@ def _run(events, lost, stop, interval, capital):
                     loss_reported = bool(changed)
                 except Exception:  # noqa: BLE001 - recorder must keep running through database failure.
                     connection.close()
+        if lost.is_set():
+            reordered.clear()
         try:
             event = events.get(timeout=min(0.05, max(0.01, next_poll - time.monotonic())))
+            if lost.is_set():
+                reordered.clear()
+                continue
             heapq.heappush(reordered, (event[4], next(sequence), event))
             if len(reordered) > 10000:
                 failure_reason = "Paper event reorder buffer filled; review and restart the worker."
@@ -276,6 +356,7 @@ def _run(events, lost, stop, interval, capital):
                 engine.ledger_online = False
                 connection.close()
                 if isinstance(exc, (AssignmentChanged, LedgerChanged)):
+                    needs_reload = True
                     next_poll = time.monotonic()
                 else:
                     offline_at = offline_at or time.time()

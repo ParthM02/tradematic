@@ -1,4 +1,5 @@
 import json
+import queue
 from contextlib import nullcontext
 from datetime import timedelta
 from io import StringIO
@@ -10,6 +11,7 @@ from django.utils import timezone
 
 from backend.strategy_runner import main, poll_once
 from backend.recorder.paper_store import AssignmentChanged, LedgerChanged, PaperStore
+from backend.recorder.paper_worker import poll_unchanged
 from frontend.models import Assignment, RunnerStatus, SavedStrategyVersion
 from frontend.strategy_language import compile_strategy
 from frontend.strategy_runtime import validate_artifact
@@ -65,6 +67,28 @@ class StrategyWorkflowTests(TestCase):
         self.assertEqual(legacy["strategy"]["name"], "max_daily_loss")
         self.assertEqual(validate_artifact(legacy), legacy)
         self.assertEqual(compile_strategy(SOURCE)["strategy"]["name"], "Test strategy")
+
+    def test_background_poll_checks_generation_without_changing_runner_state(self):
+        first = self.save()
+        self.assign(True, first["id"])
+        poll_once()
+        results = queue.Queue()
+        with patch("django.db.connection.close"):
+            poll_unchanged(1, first["id"], results)
+            self.assertEqual(results.get_nowait(), "unchanged")
+            self.assertEqual(RunnerStatus.objects.get().state, "loaded")
+            self.assign(False)
+            poll_unchanged(1, first["id"], results)
+            self.assertEqual(results.get_nowait(), "changed")
+            self.assertEqual(RunnerStatus.objects.get().observed_generation, 1)
+
+    def test_background_poll_reports_database_failure(self):
+        results = queue.Queue()
+        with patch("django.db.connection.close"), patch(
+            "frontend.models.Assignment.objects.filter", side_effect=DatabaseError("offline")
+        ):
+            poll_unchanged(1, None, results)
+        self.assertEqual(results.get_nowait(), "error")
 
     def test_save_load_activate_acknowledge_and_pause(self):
         first, second = self.save(), self.save()
