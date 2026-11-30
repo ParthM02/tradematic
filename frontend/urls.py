@@ -18,5 +18,6 @@ urlpatterns = [
     path("api/strategy/versions/<uuid:version_id>/", views.strategy_version, name="strategy_version"),
     path("api/strategy/assignment/", views.request_assignment, name="request_assignment"),
     path("api/runner/status/", views.runner_status, name="runner_status"),
+    path("api/paper/orders/", views.paper_orders, name="paper_orders"),
     path("api/replay/", views.replay, name="replay"),
 ]

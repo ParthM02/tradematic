@@ -12,7 +12,7 @@ from django.utils import timezone
 from backend.strategy_runner import main, poll_once
 from backend.recorder.paper_store import AssignmentChanged, LedgerChanged, PaperStore
 from backend.recorder.paper_worker import poll_unchanged
-from frontend.models import Assignment, RunnerStatus, SavedStrategyVersion
+from frontend.models import Assignment, PaperAccount, RunnerStatus, SavedStrategyVersion
 from frontend.strategy_language import compile_strategy
 from frontend.strategy_runtime import validate_artifact
 
@@ -89,6 +89,34 @@ class StrategyWorkflowTests(TestCase):
         ):
             poll_unchanged(1, None, results)
         self.assertEqual(results.get_nowait(), "error")
+
+    def test_paper_history_shows_order_results_and_pages(self):
+        version = self.save()
+        orders = [
+            {"id": str(i), "ticker": f"KXBTC15M-{i}", "side": "yes", "quantity": 1,
+             "status": "settled" if i == 26 else "pending", "type": "limit", "limit": 0.6,
+             "submitted_at": 1000 + i, "version_id": version["id"],
+             **({"outcome": "yes", "cost": "0.61", "fill_price": 0.6, "filled_at": 1001 + i} if i == 26 else {})}
+            for i in range(27)
+        ]
+        PaperAccount.objects.create(state={"schema": 1, "orders": orders, "cash": "100"})
+        response = self.client.get("/api/paper/orders/")
+        self.assertEqual(response.status_code, 200)
+        page = response.json()
+        self.assertEqual(len(page["orders"]), 25)
+        self.assertEqual(page["next_offset"], 25)
+        self.assertEqual(page["orders"][0]["ticker"], "KXBTC15M-26")
+        self.assertEqual(page["orders"][0]["realized_pnl"], "0.39")
+        self.assertEqual(page["orders"][0]["strategy"], "Test strategy · v1")
+        self.assertIsNone(page["orders"][1]["realized_pnl"])
+        self.assertEqual(len(self.client.get("/api/paper/orders/?offset=25").json()["orders"]), 2)
+        self.assertEqual(self.client.get("/api/paper/orders/?offset=-1").status_code, 400)
+        self.assertEqual(self.client.get("/api/paper/orders/", REMOTE_ADDR="10.0.0.1").status_code, 403)
+
+    def test_paper_history_empty_and_malformed_state(self):
+        self.assertEqual(self.client.get("/api/paper/orders/").json()["orders"], [])
+        PaperAccount.objects.create(state={"schema": 1, "orders": [{"status": "settled"}]})
+        self.assertEqual(self.client.get("/api/paper/orders/").status_code, 503)
 
     def test_save_load_activate_acknowledge_and_pause(self):
         first, second = self.save(), self.save()

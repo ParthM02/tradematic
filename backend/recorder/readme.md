@@ -170,8 +170,10 @@ fresh quotes, and indicator warm-up; events missed during the outage are not rep
 At startup, stale queued ticks are discarded only if there are no pending or filled
 paper orders; indicators then warm up from fresh events. If orders or positions are
 outstanding when the startup feed is stale, execution pauses for ledger review.
-Pending orders are retained, and settlements are recovered when possible. The paper
-ledger is shared in Neon, so run only one paper worker across all machines.
+After a feed-loss pause, the worker can expire pending orders at contract close and
+apply official Kalshi settlements when Neon is available. New orders and simulated
+fills require a healthy feed. The paper ledger is shared in Neon, so run only one
+paper worker across all machines.
 
 Paper fills are an approximation: orders fill no earlier than a later quote, require
 enough displayed size, and use a fixed one-cent fee per contract. Resting limit orders

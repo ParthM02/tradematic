@@ -9,6 +9,7 @@ import re
 import signal
 import threading
 import time
+from collections import Counter, deque
 
 log = logging.getLogger("recorder.paper")
 
@@ -74,6 +75,13 @@ def poll_unchanged(generation, version_id, results):
         connection.close()
 
 
+def maintain_paused_ledger(engine, now, settlement=None):
+    """Apply only outcomes that don't require a complete market feed."""
+    engine.expire_orders(now)
+    if settlement is not None:
+        engine.settle(settlement, now, update_risk=False)
+
+
 def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
     from backend.recorder.paper_lock import runner_lock
 
@@ -117,16 +125,20 @@ def _run(events, lost, stop, interval, capital):
     skipped_startup = 0
     previous_event = None
     previous_event_duration = 0.0
+    event_timings = deque()
     poll_results = queue.Queue()
     poll_in_flight = False
     poll_started = 0.0
     poll_timed_out = False
     needs_reload = True
+    paused_settlements = queue.Queue(maxsize=10)
+    next_paused_expiry = 0.0
+    paused_ledger_retry = 0.0
 
     def recover_settlements():
         while not stop.wait(30):
             current = engine
-            if not current or not current.ledger_online or lost.is_set():
+            if not current or not (current.ledger_online or lost.is_set()):
                 continue
             due = {
                 o["ticker"]
@@ -139,9 +151,15 @@ def _run(events, lost, stop, interval, capital):
                 try:
                     market = kalshi_get(f"/markets/{ticker}").get("market", {})
                     if market.get("ticker") == ticker and market.get("result") in ("yes", "no"):
-                        events.put_nowait(
-                            ("settlements", "kalshi", "settlement", market, time.time_ns())
-                        )
+                        if lost.is_set():
+                            try:
+                                paused_settlements.put_nowait(market)
+                            except queue.Full:
+                                break  # Remaining settlements are retried next cycle.
+                        else:
+                            events.put_nowait(
+                                ("settlements", "kalshi", "settlement", market, time.time_ns())
+                            )
                 except queue.Full:
                     log.error("Paper settlement recovery queue is full.")
                     lost.set()
@@ -288,6 +306,24 @@ def _run(events, lost, stop, interval, capital):
                     loss_reported = bool(changed)
                 except Exception:  # noqa: BLE001 - recorder must keep running through database failure.
                     connection.close()
+            now = time.monotonic()
+            if now >= paused_ledger_retry:
+                try:
+                    settlement = paused_settlements.get_nowait()
+                except queue.Empty:
+                    settlement = None
+                if settlement is not None or now >= next_paused_expiry:
+                    next_paused_expiry = now + 30
+                    try:
+                        maintain_paused_ledger(engine, time.time(), settlement)
+                    except (DatabaseError, LedgerChanged):
+                        paused_ledger_retry = now + 30
+                        needs_reload = True
+                        next_poll = min(next_poll, paused_ledger_retry)
+                        connection.close()
+                        log.warning(
+                            "Paper settlement maintenance will retry after reloading Neon state"
+                        )
         if lost.is_set():
             reordered.clear()
         try:
@@ -303,7 +339,7 @@ def _run(events, lost, stop, interval, capital):
                 reordered.clear()
         except queue.Empty:
             pass
-        while reordered and reordered[0][0] <= time.time_ns() - 100000000:
+        while reordered and not lost.is_set() and reordered[0][0] <= time.time_ns() - 100000000:
             received, _, event = heapq.heappop(reordered)
             if not engine:
                 continue
@@ -355,6 +391,19 @@ def _run(events, lost, stop, interval, capital):
                     previous_event or "none",
                     previous_event_duration,
                 )
+                cutoff = time.monotonic() - 30
+                recent_events = [item for item in event_timings if item[0] >= cutoff]
+                recent_commits = [item for item in store.commit_timings if item[0] >= cutoff]
+                log.warning(
+                    "Paper last 30s: %d events (%s), %.2fs processing; %d ledger writes (%s), %.2fs waiting, max %.3fs",
+                    len(recent_events),
+                    dict(Counter(item[1] for item in recent_events)),
+                    sum(item[2] for item in recent_events),
+                    len(recent_commits),
+                    dict(Counter(item[1] for item in recent_commits)),
+                    sum(item[2] for item in recent_commits),
+                    max((item[2] for item in recent_commits), default=0),
+                )
                 lost.set()
                 break
             started_event = time.monotonic()
@@ -379,6 +428,9 @@ def _run(events, lost, stop, interval, capital):
             finally:
                 previous_event = f"{event[0]}/{event[2]}"
                 previous_event_duration = time.monotonic() - started_event
+                event_timings.append((time.monotonic(), previous_event, previous_event_duration))
+                while event_timings and event_timings[0][0] < time.monotonic() - 30:
+                    event_timings.popleft()
                 if previous_event_duration >= 0.5:
                     log.warning(
                         "Paper event %s took %.2f seconds", previous_event, previous_event_duration

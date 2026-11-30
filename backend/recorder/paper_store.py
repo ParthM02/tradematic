@@ -4,6 +4,7 @@ import json
 import logging
 import time
 import uuid
+from collections import deque
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -35,6 +36,7 @@ class PaperStore:
             raise ValueError("Paper starting equity must be between 1 and 10,000,000 USD.")
         self.starting_equity = str(amount)
         self.revision = None
+        self.commit_timings = deque()
 
     def load(self):
         with transaction.atomic():
@@ -55,6 +57,9 @@ class PaperStore:
             return self._commit(state, kind, now, data, version_id, generation)
         finally:
             elapsed = time.monotonic() - started
+            self.commit_timings.append((time.monotonic(), kind, elapsed))
+            while self.commit_timings and self.commit_timings[0][0] < time.monotonic() - 30:
+                self.commit_timings.popleft()
             if elapsed >= 0.5:
                 log.warning("Paper ledger %s took %.2f seconds", kind, elapsed)
 
@@ -136,7 +141,9 @@ class PaperStore:
                    )), (SELECT count(*) FROM inserted_event)
         """
         updated_at = timezone.now()
-        with transaction.atomic(), connection.cursor() as cursor:
+        # PostgreSQL commits the whole statement atomically in autocommit mode.
+        # Both fencing failures condition the update and insert on zero rows.
+        with connection.cursor() as cursor:
             cursor.execute(
                 statement,
                 [

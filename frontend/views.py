@@ -1,6 +1,7 @@
 import ipaddress
 import json
 import math
+import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
@@ -17,7 +18,13 @@ from django.views.decorators.http import require_http_methods
 
 from frontend import easy_strategy, engine, script_replay, strategy_language
 from frontend import market_viewer as viewer
-from frontend.models import Assignment, PaperAccount, RunnerStatus, SavedStrategy, SavedStrategyVersion
+from frontend.models import (
+    Assignment,
+    PaperAccount,
+    RunnerStatus,
+    SavedStrategy,
+    SavedStrategyVersion,
+)
 from frontend.strategy_store import validate_version
 
 
@@ -223,6 +230,95 @@ def runner_status(request):
             else None,
         }
     )
+
+
+@require_http_methods(["GET"])
+@database_endpoint
+def paper_orders(request):
+    """Present saved paper orders without exposing the entire account state."""
+    if not local_request(request):
+        return JsonResponse({"error": "Paper history is available only locally."}, status=403)
+    try:
+        offset = int(request.GET.get("offset", "0"))
+        if not 0 <= offset <= 1000000:
+            raise ValueError
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "Invalid history offset."}, status=400)
+    account = PaperAccount.objects.filter(pk=1).first()
+    if account is None:
+        return JsonResponse({"orders": [], "next_offset": None})
+    try:
+        orders = account.state["orders"]
+        if not isinstance(orders, list):
+            raise TypeError
+
+        def submitted(order):
+            value = float(order.get("submitted_at", 0))
+            if not math.isfinite(value) or value < 0:
+                raise ValueError
+            return value
+
+        page = sorted(orders, key=submitted, reverse=True)[offset : offset + 26]
+        version_ids = set()
+        for order in page[:25]:
+            if order.get("version_id"):
+                version_ids.add(uuid.UUID(str(order["version_id"])))
+        versions = {
+            str(version.id): f"{version.strategy.name} · v{version.version_number}"
+            for version in SavedStrategyVersion.objects.filter(id__in=version_ids).select_related(
+                "strategy"
+            )
+        }
+        result = []
+        for order in page[:25]:
+            status = order["status"]
+            quantity = int(order["quantity"])
+            side = order["side"]
+            if (
+                quantity < 1
+                or side not in {"yes", "no"}
+                or status not in {"pending", "filled", "settled", "expired", "unfilled"}
+            ):
+                raise ValueError
+            price = order.get("fill_price")
+            if price is not None and (
+                not math.isfinite(float(price)) or not 0 <= float(price) <= 1
+            ):
+                raise ValueError
+            pnl = None
+            if status == "settled":
+                if order.get("outcome") not in {"yes", "no"}:
+                    raise ValueError
+                cost = Decimal(str(order["cost"]))
+                if not cost.is_finite():
+                    raise ValueError
+                pnl = str(Decimal(quantity if side == order["outcome"] else 0) - cost)
+            result.append(
+                {
+                    "ticker": str(order["ticker"]),
+                    "side": side,
+                    "quantity": quantity,
+                    "status": status,
+                    "type": order.get("type"),
+                    "limit": order.get("limit"),
+                    "fill_price": price,
+                    "submitted_at": submitted(order),
+                    "filled_at": order.get("filled_at"),
+                    "close": order.get("close"),
+                    "outcome": order.get("outcome"),
+                    "realized_pnl": pnl,
+                    "strategy": versions.get(str(order.get("version_id"))),
+                }
+            )
+        return JsonResponse(
+            {
+                "orders": result,
+                "next_offset": offset + 25 if len(page) > 25 else None,
+                "updated_at": account.updated_at.isoformat(),
+            }
+        )
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, InvalidOperation):
+        return JsonResponse({"error": "Paper history needs review."}, status=503)
 
 
 def replay(request):

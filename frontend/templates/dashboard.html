@@ -30,22 +30,17 @@
     <section class="panel big">
       <div class="panel-head">
         <div>
-          <div class="eyebrow">LIVE PERFORMANCE</div>
-          <h2>Trading activity</h2>
+          <div class="eyebrow">SIMULATED ORDERS</div>
+          <h2>Paper trade history</h2>
         </div>
-        <span class="tag">NO DATA</span>
+        <span class="tag">PAPER ONLY</span>
       </div>
-      <div class="empty">
-        <div class="empty-icon">⌁</div>
-        <h3>Waiting for a signal</h3>
-        <p>
-          Performance and trades will appear here once your Pi is connected and
-          trading data is available.
-        </p>
+      <p class="paper-history-note">Orders are simulated. P&amp;L is shown after settlement and includes the paper entry fee.</p>
+      <p id="paper-history-message" class="muted" role="status" aria-live="polite">Loading paper history…</p>
+      <div class="paper-history-scroll" id="paper-history-table" hidden>
+        <table class="paper-history"><thead><tr><th>SUBMITTED · UTC</th><th>CONTRACT / STRATEGY</th><th>ORDER</th><th>STATUS</th><th>FILL</th><th>RESULT</th><th>P&amp;L</th></tr></thead><tbody id="paper-history-rows"></tbody></table>
       </div>
-      <div class="panel-foot">
-        <span>PERFORMANCE FEED</span><span>NOT CONNECTED</span>
-      </div>
+      <button type="button" class="quiet-button paper-history-more" id="paper-history-more" hidden>Load more</button>
     </section>
     <section class="panel">
       <div class="panel-head">
@@ -126,4 +121,5 @@ document.getElementById('refresh-runner').addEventListener('click', refreshRunne
 refreshRunnerStatus();
 setInterval(refreshRunnerStatus, 900000);
 </script>
+<script src="/static/paper_history.js?v=1"></script>
 {% endblock %}

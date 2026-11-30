@@ -336,11 +336,6 @@ class PaperEngine:
     def evaluate(self, ticker, now):
         if not self.allowed or self.artifact is None:
             return
-        for order in self.state["orders"]:
-            if order["status"] == "filled":
-                held = self.markets.get(order["ticker"], {})
-                if not held.get("quote") or not 0 <= now - held.get("quote_at", 0) <= 2:
-                    return  # Exposure and equity cannot be established from a stale mark.
         market = self.markets[ticker]
         strategy = self.artifact["strategy"]
         duration = 900 if strategy["contract_duration"] == "15m" else 3600
@@ -358,6 +353,11 @@ class PaperEngine:
             or not 0 <= now - spot[0] <= 10
         ):
             return
+        for order in self.state["orders"]:
+            if order["status"] == "filled":
+                held = self.markets.get(order["ticker"], {})
+                if not held.get("quote") or not 0 <= now - held.get("quote_at", 0) <= 2:
+                    return  # Exposure and equity cannot be established from a stale mark.
         if duration == 3600:
             siblings = sorted(
                 (m["strike"], t)
@@ -373,11 +373,17 @@ class PaperEngine:
                 return
         self.check_day(now)
         orders = [o for o in self.state["orders"] if o["ticker"] == ticker]
+        pending = [o for o in orders if o["status"] == "pending"]
+        if (
+            self.state["daily_halted"]
+            or len(orders) >= strategy.get("risk", {}).get("max_orders_per_contract", 1000000000)
+            or (pending and not strategy["pyramiding"])
+        ):
+            return
         positions = {
             side: [o for o in orders if o["status"] == "filled" and o["side"] == side]
             for side in ("yes", "no")
         }
-        pending = [o for o in orders if o["status"] == "pending"]
         snap = {
             "time": now,
             "elapsed": now - market["open"],
@@ -501,7 +507,7 @@ class PaperEngine:
                 next(o for o in new["orders"] if o["id"] == order["id"])["resting"] = True
                 self.commit(new, "resting", now, {"order_id": order["id"]})
 
-    def settle(self, data, now):
+    def settle(self, data, now, *, update_risk=True):
         ticker, outcome = data.get("ticker"), data.get("result")
         if outcome not in ("yes", "no"):
             return
@@ -527,4 +533,5 @@ class PaperEngine:
         self.commit(
             new, "settlement", now, {"ticker": ticker, "outcome": outcome, "payout": str(payout)}
         )
-        self.check_day(now)
+        if update_risk:
+            self.check_day(now)

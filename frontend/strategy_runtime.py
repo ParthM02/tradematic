@@ -109,6 +109,8 @@ def evaluate(artifact, snapshot, history, outstanding=False):
 
 def evaluate_validated(artifact, snapshot, history, outstanding=False):
     """Evaluate an already validated artifact with ordered, causal history."""
+    if outstanding and not artifact["strategy"]["pyramiding"]:
+        return []
     now = snapshot["time"]
     variables = {}
 
@@ -158,8 +160,6 @@ def evaluate_validated(artifact, snapshot, history, outstanding=False):
 
     for definition in artifact["strategy"]["definitions"]:
         variables[definition["name"]] = eval_node(definition["expression"])
-    if outstanding and not artifact["strategy"]["pyramiding"]:
-        return []
     intents = [
         rule["action"].copy()
         for rule in artifact["strategy"]["rules"]

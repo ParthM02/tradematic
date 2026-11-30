@@ -1,0 +1,62 @@
+(() => {
+  const rows = document.getElementById('paper-history-rows');
+  const message = document.getElementById('paper-history-message');
+  const table = document.getElementById('paper-history-table');
+  const more = document.getElementById('paper-history-more');
+  let generation = 0, nextOffset = null, loading = false, shown = 0;
+  const statuses = {pending: 'Pending', filled: 'Filled · open', settled: 'Settled', expired: 'Expired', unfilled: 'Unfilled'};
+  function stamp(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    const date = new Date(value * 1000);
+    return Number.isNaN(date.getTime()) ? '—' : date.toISOString().slice(0, 19).replace('T', ' ');
+  }
+  function cell(row, text, subtext) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (subtext) { const sub = document.createElement('small'); sub.textContent = subtext; td.append(sub); }
+    row.append(td);
+  }
+  function append(order) {
+    const row = document.createElement('tr');
+    cell(row, stamp(order.submitted_at));
+    cell(row, order.ticker, order.strategy || 'Strategy unavailable');
+    const limit = order.type === 'limit' && Number.isFinite(Number(order.limit)) ? ` · limit ${(Number(order.limit) * 100).toFixed(1)}¢` : order.type === 'market' ? ' · market' : '';
+    cell(row, `${order.side.toUpperCase()} · ${order.quantity}`, limit.trim());
+    cell(row, statuses[order.status] || order.status);
+    cell(row, order.fill_price === null || order.fill_price === undefined ? '—' : `${(Number(order.fill_price) * 100).toFixed(1)}¢`, order.filled_at ? `Filled ${stamp(Number(order.filled_at))} UTC` : '');
+    cell(row, order.outcome ? order.outcome.toUpperCase() : '—');
+    const pnl = order.realized_pnl === null ? '—' : `${Number(order.realized_pnl) < 0 ? '−' : '+'}$${Math.abs(Number(order.realized_pnl)).toFixed(2)}`;
+    cell(row, pnl);
+    rows.append(row);
+  }
+  async function fetchPage(offset, requestGeneration) {
+    const response = await fetch(`/api/paper/orders/?offset=${offset}`, {cache:'no-store'});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Paper history is unavailable.');
+    if (requestGeneration !== generation) return;
+    if (offset === 0) { rows.replaceChildren(); shown = 0; }
+    for (const order of data.orders) { append(order); shown++; }
+    nextOffset = data.next_offset;
+    table.hidden = shown === 0;
+    more.hidden = nextOffset === null;
+    message.textContent = shown ? `${shown} order${shown === 1 ? '' : 's'} shown · newest first` : 'No paper orders yet.';
+  }
+  async function refresh() {
+    const requestGeneration = ++generation;
+    loading = true; more.disabled = true; message.textContent = 'Loading paper history…';
+    try { await fetchPage(0, requestGeneration); }
+    catch (error) { if (requestGeneration === generation) { table.hidden = true; more.hidden = true; message.textContent = error.message; } }
+    finally { if (requestGeneration === generation) { loading = false; more.disabled = false; } }
+  }
+  more.addEventListener('click', async () => {
+    if (loading || nextOffset === null) return;
+    const requestGeneration = generation, offset = nextOffset;
+    loading = true; more.disabled = true;
+    try { await fetchPage(offset, requestGeneration); }
+    catch (error) { if (requestGeneration === generation) message.textContent = error.message; }
+    finally { if (requestGeneration === generation) { loading = false; more.disabled = false; } }
+  });
+  document.getElementById('refresh-runner').addEventListener('click', refresh);
+  refresh();
+  setInterval(refresh, 900000);
+})();

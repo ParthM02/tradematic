@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from backend.recorder.paper_strategy import History, PaperEngine, initial_state, timestamp
-from backend.recorder.paper_worker import consume_startup_backlog
+from backend.recorder.paper_worker import consume_startup_backlog, maintain_paused_ledger
 from frontend.strategy_language import compile_strategy
 from frontend.strategy_runtime import indicator_value
 
@@ -37,6 +37,37 @@ def book():
 
 def send(engine, stream, kind, data, now):
     engine.process(stream, stream, kind, data, int(now * 1e9))
+
+
+def test_feed_pause_can_expire_and_settle_without_reopening_execution():
+    start = 1800000000
+    end = start + 900
+    state = initial_state("100")
+    state["cash"] = "99.59"
+    state["orders"] = [
+        {"id": "pending", "ticker": "KXBTC15M-TEST", "status": "pending", "close": end},
+        {
+            "id": "filled",
+            "ticker": "KXBTC15M-TEST",
+            "status": "filled",
+            "side": "yes",
+            "quantity": 1,
+            "cost": "0.41",
+            "close": end,
+        },
+    ]
+    events = []
+    engine = PaperEngine(state, lambda _state, kind, *_args: events.append(kind))
+    engine.pause()
+    engine.ledger_online = False
+    official = {"ticker": "KXBTC15M-TEST", "result": "yes"}
+    maintain_paused_ledger(engine, end + 1, official)
+    maintain_paused_ledger(engine, end + 2, official)
+
+    assert events == ["expired", "settlement"]
+    assert [order["status"] for order in engine.state["orders"]] == ["expired", "settled"]
+    assert engine.state["cash"] == "100.59"
+    assert not engine.allowed and not engine.ledger_online
 
 
 def test_paper_signal_fills_only_on_later_quote_and_settles():
