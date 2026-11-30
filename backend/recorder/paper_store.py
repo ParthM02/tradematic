@@ -1,5 +1,7 @@
 """Transactional persistence for paper state and its audit events."""
 
+import logging
+import time
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -8,6 +10,8 @@ from django.db import transaction
 from frontend.models import Assignment, PaperAccount, PaperEvent
 
 from .paper_strategy import initial_state
+
+log = logging.getLogger("recorder.paper")
 
 
 class AssignmentChanged(ValueError):
@@ -43,6 +47,15 @@ class PaperStore:
         return state
 
     def commit(self, state, kind, now, data, version_id, generation):
+        started = time.monotonic()
+        try:
+            return self._commit(state, kind, now, data, version_id, generation)
+        finally:
+            elapsed = time.monotonic() - started
+            if elapsed >= 0.5:
+                log.warning("Paper ledger %s took %.2f seconds", kind, elapsed)
+
+    def _commit(self, state, kind, now, data, version_id, generation):
         with transaction.atomic():
             if kind == "order":
                 assignment = Assignment.objects.select_for_update().filter(pk=1).first()

@@ -72,7 +72,7 @@ class History:
     def _indicator(self, op, expression, window, now, current):
         # Reuse the script evaluator's reference implementation on the appropriate
         # feed, including its missing-minute and indicator warm-up semantics.
-        from frontend.strategy_runtime import indicator_value
+        from frontend.strategy_runtime import derived_value, indicator_value
 
         def find_feed(node):
             if node["op"] == "field":
@@ -82,6 +82,22 @@ class History:
             return find_feed(node["left"]) or find_feed(node["right"])
 
         samples = self.spot if find_feed(expression) == "spot" else self.book
+        if op == "percent_change":
+            # Histories are ordered; locate the last observation at or before the
+            # lookback boundary without rebuilding the entire tick history.
+            boundary = now - window
+            lo, hi = 0, len(samples)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if samples[mid][0] <= boundary:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            for index in range(lo - 1, -1, -1):
+                earlier = derived_value(expression, samples[index][1])
+                if earlier is not None:
+                    return None if earlier == 0 else (current / earlier - 1) * 100
+            return None
         if op in ("ema", "rsi", "bb_upper", "bb_lower", "volatility") and (
             not samples or int(samples[-1][0] // 60) != int(now // 60)
         ):

@@ -115,6 +115,8 @@ def _run(events, lost, stop, interval, capital):
     sequence = itertools.count()
     catching_up = True
     skipped_startup = 0
+    previous_event = None
+    previous_event_duration = 0.0
     poll_results = queue.Queue()
     poll_in_flight = False
     poll_started = 0.0
@@ -346,9 +348,16 @@ def _run(events, lost, stop, interval, capital):
                 failure_reason = (
                     "Paper feed backlog exceeded two seconds; review and restart the worker."
                 )
-                log.error("%s", failure_reason)
+                log.error(
+                    "%s Event age: %.2fs; previous event: %s; processing time: %.3fs.",
+                    failure_reason,
+                    (time.time_ns() - received) / 1e9,
+                    previous_event or "none",
+                    previous_event_duration,
+                )
                 lost.set()
                 break
+            started_event = time.monotonic()
             try:
                 engine.process(*event)
             except (DatabaseError, AssignmentChanged, LedgerChanged) as exc:
@@ -367,3 +376,10 @@ def _run(events, lost, stop, interval, capital):
                 log.error("%s Stream: %s; event: %s.", failure_reason, event[0], event[2])
                 lost.set()
                 connection.close()
+            finally:
+                previous_event = f"{event[0]}/{event[2]}"
+                previous_event_duration = time.monotonic() - started_event
+                if previous_event_duration >= 0.5:
+                    log.warning(
+                        "Paper event %s took %.2f seconds", previous_event, previous_event_duration
+                    )

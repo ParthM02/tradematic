@@ -5,6 +5,7 @@ import pytest
 from backend.recorder.paper_strategy import History, PaperEngine, initial_state, timestamp
 from backend.recorder.paper_worker import consume_startup_backlog
 from frontend.strategy_language import compile_strategy
+from frontend.strategy_runtime import indicator_value
 
 SOURCE = """strategy "Paper test"
 market prediction
@@ -253,6 +254,32 @@ def test_history_uses_each_feed_and_requires_current_minute():
     assert history.indicator("rsi", "spot.mid", 120, 130, 103) == 100
     assert history.indicator("rsi", "spot.mid", 120, 190, 103) is None
     assert timestamp("2026-11-30T12:00:00") is None
+
+
+def test_percent_change_uses_same_causal_boundary_as_reference():
+    history = History()
+    for t, value in [(0, 100), (10, 101), (10, None), (20, 104), (30, 105)]:
+        history.append("spot", t, {"spot.mid": value}, 300)
+    expression = {"op": "field", "name": "spot.mid"}
+    for now, window in [(30, 20), (30, 30), (30, 40), (31, 10)]:
+        expected = indicator_value("percent_change", expression, window, now, 105, history.spot)
+        actual = history.indicator("percent_change", "spot.mid", window, now, 105)
+        assert actual == expected
+
+
+def test_percent_change_does_not_scan_every_tick():
+    class CountingFields(dict):
+        reads = 0
+
+        def get(self, key, default=None):
+            type(self).reads += 1
+            return super().get(key, default)
+
+    history = History()
+    for i in range(10000):
+        history.spot.append((i, CountingFields({"spot.mid": 100 + i})))
+    assert history.indicator("percent_change", "spot.mid", 5000, 9999, 10099) is not None
+    assert CountingFields.reads <= 2
 
 
 def test_expired_filled_position_without_fresh_mark_blocks_new_orders():
