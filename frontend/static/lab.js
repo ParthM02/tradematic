@@ -188,10 +188,6 @@ downloadScript.addEventListener('click', () => {
   const url = URL.createObjectURL(blob), link = document.createElement('a');
   link.href = url; link.download = 'tradematic-strategy.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-const savedStrategy = document.querySelector('#saved-strategy');
-const moreSaved = document.querySelector('#more-saved');
-let nextSavedOffset = null;
-let savedListGeneration = 0;
 async function strategyRequest(url, options = {}) {
   const csrf = form.querySelector('[name=csrfmiddlewaretoken]').value;
   const response = await fetch(url, {...options, headers: {...options.headers, 'X-CSRFToken': csrf}});
@@ -199,27 +195,6 @@ async function strategyRequest(url, options = {}) {
   if (!response.ok) throw new Error(data.error || 'Strategy request failed.');
   return data;
 }
-async function appendSaved(offset, generation) {
-  const data = await strategyRequest(`/api/strategy/versions/?offset=${offset}`);
-  if (generation !== savedListGeneration) return;
-  const existing = new Set(Array.from(savedStrategy.options, option => option.value));
-  for (const version of data.versions) if (!existing.has(version.id)) savedStrategy.add(new Option(`${version.name} · v${version.version}`, version.id));
-  nextSavedOffset = data.next_offset;
-  moreSaved.hidden = nextSavedOffset === null;
-}
-async function refreshSaved() {
-  const generation = ++savedListGeneration;
-  savedStrategy.replaceChildren(new Option('Select a saved version', ''));
-  nextSavedOffset = null; moreSaved.hidden = true;
-  await appendSaved(0, generation);
-}
-refreshSaved().catch(error => scriptMessage(error.message, true));
-moreSaved.addEventListener('click', async () => {
-  if (moreSaved.disabled || nextSavedOffset === null) return;
-  moreSaved.disabled = true;
-  try { await appendSaved(nextSavedOffset, savedListGeneration); } catch (error) { scriptMessage(error.message, true); }
-  finally { moreSaved.disabled = false; }
-});
 const saveScript = document.querySelector('#save-script');
 saveScript.addEventListener('click', async () => {
   if (saveScript.disabled) return;
@@ -227,44 +202,45 @@ saveScript.addEventListener('click', async () => {
   const source = scriptEditor.value;
   try {
     const result = await strategyRequest('/api/strategy/versions/', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({source})});
-    try { await refreshSaved(); savedStrategy.value = result.id; }
-    catch { scriptMessage(`Saved ${result.name} · v${result.version}, but the saved list could not be refreshed.`, true); return; }
-    scriptMessage(source === scriptEditor.value ? `Saved ${result.name} · v${result.version}. Saving does not activate trading.` : `Saved ${result.name} · v${result.version}; newer edits are not saved.`);
+    scriptMessage(source === scriptEditor.value ? `Saved ${result.name} · v${result.version}. Manage activation on Saved Strategies.` : `Saved ${result.name} · v${result.version}; newer edits are not saved.`);
   } catch (error) { scriptMessage(error.message, true); }
   finally { saveScript.disabled = false; }
 });
-document.querySelector('#load-script').addEventListener('click', async () => {
-  if (!savedStrategy.value) { scriptMessage('Choose a saved version.', true); return; }
-  const selection = savedStrategy.value, currentSource = scriptEditor.value;
-  if (currentSource.trim() && !window.confirm('Replace the current script with the saved version?')) return;
-  try {
-    const data = await strategyRequest(`/api/strategy/versions/${selection}/`);
-    if (scriptEditor.value !== currentSource || savedStrategy.value !== selection) { scriptMessage('Load cancelled because the script or selection changed.'); return; }
-    scriptEditor.value = data.artifact.source; scriptEditor.dispatchEvent(new Event('input'));
-    scriptMessage(`Loaded version ${data.version}. Validate it before downloading.`);
-  } catch (error) { scriptMessage(error.message, true); }
-});
-const activateScript = document.querySelector('#activate-script'), deactivateScript = document.querySelector('#deactivate-script');
-async function requestAssignment(enabled) {
-  if (activateScript.disabled || deactivateScript.disabled) return;
-  if (enabled && !savedStrategy.value) { scriptMessage('Choose a saved version.', true); return; }
-  const version_id = savedStrategy.value;
-  activateScript.disabled = deactivateScript.disabled = true;
-  try {
-    await strategyRequest('/api/strategy/assignment/', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled, ...(enabled ? {version_id} : {})})});
-    scriptMessage(enabled ? 'Activation requested. The Pi will load it on its next poll; trading is not implemented.' : 'Pause requested. The Pi will apply it on its next poll.');
-  } catch (error) { scriptMessage(error.message, true); }
-  finally { activateScript.disabled = deactivateScript.disabled = false; }
+const builderSave = document.querySelector('#save-builder');
+const builderStatus = document.querySelector('#builder-save-status');
+function builderParams() {
+  const ids = ['duration','side','entry_basis','entry_minute','min_price','max_price','max_spread','contracts','max_exposure','max_daily_loss','max_orders_per_contract'];
+  const params = new URLSearchParams(Object.fromEntries(ids.map(id => [id, document.getElementById(id).value])));
+  document.querySelectorAll('input[name=asset]:checked').forEach(input => params.append('asset', input.value));
+  params.set('strategy_name', document.querySelector('#builder-name').value);
+  return params;
 }
-activateScript.addEventListener('click', () => requestAssignment(true));
-deactivateScript.addEventListener('click', () => requestAssignment(false));
+builderSave.addEventListener('click', async () => {
+  if (mode !== 'prediction') { builderStatus.textContent = 'Saving currently supports prediction market strategies only.'; return; }
+  builderSave.disabled = true;
+  const params = builderParams();
+  try {
+    const generated = await strategyRequest('/api/strategy/builder/?' + params);
+    const result = await strategyRequest('/api/strategy/versions/', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({source:generated.source})});
+    builderStatus.textContent = `Saved ${result.name} · v${result.version}. Manage activation on Saved Strategies.`;
+  } catch (error) { builderStatus.textContent = error.message; }
+  finally { builderSave.disabled = false; }
+});
+const loadVersionId = new URLSearchParams(window.location.search).get('version');
+if (loadVersionId) {
+  authorMode(true);
+  const initialSource = scriptEditor.value;
+  strategyRequest(`/api/strategy/versions/${encodeURIComponent(loadVersionId)}/`).then(data => {
+    if (scriptEditor.value !== initialSource) { scriptMessage('Load cancelled because the script changed.'); return; }
+    scriptEditor.value = data.artifact.source; scriptEditor.dispatchEvent(new Event('input'));
+    scriptMessage(`Loaded saved version ${data.version}.`);
+  }).catch(error => scriptMessage(error.message, true));
+}
 document.querySelector('#script-fee-model').addEventListener('change', event => document.querySelector('#script-fixed-fee').hidden = event.target.value !== 'fixed');
 document.querySelector('#generate-script').addEventListener('click', async () => {
   if (mode !== 'prediction') { scriptMessage('Select Prediction markets in the easy builder before creating a script.', true); return; }
   if (scriptEditor.value.trim() && !window.confirm('Replace the current script with the easy builder strategy?')) return;
-  const ids = ['duration','side','entry_basis','entry_minute','min_price','max_price','max_spread','contracts','max_exposure','max_daily_loss','max_orders_per_contract'];
-  const params = new URLSearchParams(Object.fromEntries(ids.map(id => [id, document.getElementById(id).value])));
-  document.querySelectorAll('input[name=asset]:checked').forEach(input => params.append('asset', input.value));
+  const params = builderParams();
   try {
     const response = await fetch('/api/strategy/builder/?' + params); const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Could not generate strategy.');

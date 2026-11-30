@@ -278,7 +278,7 @@ def expression(text, line, variables, functions=None, definitions=None):
     return result
 
 
-def compile_strategy(source):
+def compile_strategy(source, *, legacy_name=False):
     if not isinstance(source, str) or len(source.encode("utf-8")) > MAX_SOURCE:
         raise StrategyError(1, "Script must be text of at most 16 KB.")
     declarations = {}
@@ -575,12 +575,12 @@ def compile_strategy(source):
             "Use prediction, duration 15m or hourly, pyramiding true or false, and at least one rule.",
         )
     risk = {}
-    for name in ("max_exposure", "max_daily_loss"):
-        if name in declarations:
-            match = re.fullmatch(r"(\d+(?:\.\d+)?)usd", declarations[name])
+    for risk_name in ("max_exposure", "max_daily_loss"):
+        if risk_name in declarations:
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)usd", declarations[risk_name])
             if not match or not 0 < float(match[1]) <= 10000000:
-                raise StrategyError(1, f"{name} must be a positive dollar value such as 100usd.")
-            risk[name] = float(match[1])
+                raise StrategyError(1, f"{risk_name} must be a positive dollar value such as 100usd.")
+            risk[risk_name] = float(match[1])
     if "max_orders_per_contract" in declarations:
         value = declarations["max_orders_per_contract"]
         if not re.fullmatch(r"[1-9]\d*", value) or len(value) > 6 or int(value) > 100000:
@@ -591,7 +591,7 @@ def compile_strategy(source):
         "language": "tradematic-script",
         "language_version": 1,
         "strategy": {
-            "name": name,
+            "name": "max_daily_loss" if legacy_name else name,
             "market": "prediction",
             "assets": assets,
             "contract_duration": declarations["contract_duration"],

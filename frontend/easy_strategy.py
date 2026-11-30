@@ -1,9 +1,13 @@
 """Translate prediction builder settings into the same script used by replay."""
 
+import json
 import math
 
 
 def builder_source(q):
+    name = q.get("strategy_name", "Easy builder").strip()
+    if not name or len(name) > 80 or any(ord(c) < 32 for c in name):
+        raise ValueError("Enter a strategy name of up to 80 characters.")
     assets = q.getlist("asset")
     if (
         not assets
@@ -61,7 +65,7 @@ def builder_source(q):
     if count:
         risk += f"max_orders_per_contract {count}\n"
     return (
-        f'strategy "Easy builder"\nmarket prediction\nassets {", ".join(assets)}\ncontract_duration {duration}\npyramiding false\n{risk}\n'
+        f'strategy {json.dumps(name, ensure_ascii=True)}\nmarket prediction\nassets {", ".join(assets)}\ncontract_duration {duration}\npyramiding false\n{risk}\n'
         + "\n\n".join(rules)
         + "\n"
     )

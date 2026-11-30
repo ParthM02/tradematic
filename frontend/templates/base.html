@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Tradematic</title>
-    <link rel="stylesheet" href="{% static 'style.css' %}?v=20261129-technicals1" />
+    <link rel="stylesheet" href="{% static 'style.css' %}?v=20261130-saved1" />
   </head>
   <body>
     <div class="shell">
@@ -21,6 +21,7 @@
             href="/playground/"
             >◫ <span>Strategy lab</span></a
           >
+          <a class="{% if active == 'saved_strategies' %}active{% endif %}" href="/saved-strategies/">◇ <span>Saved strategies</span></a>
           <a class="{% if active == 'market_viewer' %}active{% endif %}" href="/market-viewer/">⌁ <span>Market viewer</span></a>
           <a class="{% if active == 'docs' %}active{% endif %}" href="/docs/">▤ <span>Documentation</span></a>
         </nav>

@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block breadcrumb %}SAVED STRATEGIES{% endblock %}
+{% block content %}
+<div class="content saved-page">
+  <div class="saved-header"><div><div class="eyebrow">YOUR STRATEGIES</div><h1>Saved strategies<span class="accent">.</span></h1><p class="muted">Review saved versions and choose what the Pi runs in paper trading.</p></div><a class="button" href="/playground/">Create strategy</a></div>
+  <div class="notice">◈ <div><strong>One strategy at a time</strong><p>Enabling a version replaces the current request. The Pi applies requests on its next poll, usually within 15 minutes. Existing paper orders are not cancelled.</p></div></div>
+  <section class="panel saved-current"><div><div class="eyebrow">PAPER WORKER</div><h2>Current request</h2><p id="saved-current" class="muted">Loading status…</p><p id="saved-reported" class="muted"></p></div><button class="quiet-button" type="button" id="pause-strategy" disabled>Request pause</button></section>
+  <section class="panel saved-list"><div class="saved-list-heading"><div><div class="eyebrow">NEON LIBRARY</div><h2>Saved versions</h2></div><button class="quiet-button" id="refresh-strategies" type="button">Refresh</button></div>
+    <p id="saved-message" class="muted" role="status" aria-live="polite">Loading saved strategies…</p>
+    <div id="saved-rows"></div>
+    <button class="quiet-button" id="more-strategies" type="button" hidden>Load more</button>
+  </section>
+  <form hidden>{% csrf_token %}</form>
+</div>
+<script src="/static/saved_strategies.js?v=1"></script>
+{% endblock %}

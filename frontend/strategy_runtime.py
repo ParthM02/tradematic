@@ -85,7 +85,8 @@ def validate_artifact(artifact):
     """Reject changed, incompatible or malformed artifacts before interpreting them."""
     if not isinstance(artifact, dict) or not isinstance(artifact.get("source"), str):
         raise TypeError("Invalid strategy artifact.")
-    if compile_strategy(artifact["source"]) != artifact:
+    if (compile_strategy(artifact["source"]) != artifact
+            and compile_strategy(artifact["source"], legacy_name=True) != artifact):
         raise ValueError("Strategy artifact does not match its source or hash.")
     return artifact
 

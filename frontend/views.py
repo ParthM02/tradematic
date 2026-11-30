@@ -56,6 +56,10 @@ def playground(request):
     return render(request, "playground.html", {"active": "playground"})
 
 
+def saved_strategies(request):
+    return render(request, "saved_strategies.html", {"active": "saved_strategies"})
+
+
 @require_http_methods(["GET", "POST"])
 @database_endpoint
 def strategy_versions(request):
@@ -194,6 +198,7 @@ def runner_status(request):
             "requested": {
                 "enabled": assignment.enabled,
                 "generation": assignment.generation,
+                "version_id": str(assignment.requested_version_id) if assignment.requested_version_id else None,
                 "name": assignment.requested_version.strategy.name
                 if assignment.requested_version
                 else None,
@@ -206,6 +211,7 @@ def runner_status(request):
             "reported": {
                 "state": status.state if fresh else "unknown",
                 "generation": status.observed_generation,
+                "version_id": str(status.loaded_version_id) if status.loaded_version_id else None,
                 "name": status.loaded_version.strategy.name if status.loaded_version else None,
                 "version": status.loaded_version.version_number if status.loaded_version else None,
                 "last_poll": status.last_successful_poll_at.isoformat()

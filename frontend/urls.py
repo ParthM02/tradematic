@@ -10,6 +10,7 @@ urlpatterns = [
     path("docs/", views.documentation, name="documentation"),
     path("docs/spec/", views.scripting_spec, name="scripting_spec"),
     path("playground/", views.playground, name="playground"),
+    path("saved-strategies/", views.saved_strategies, name="saved_strategies"),
     path("api/strategy/builder/", views.builder_script, name="builder_script"),
     path("api/strategy/replay/", views.replay_script, name="replay_script"),
     path("api/strategy/compile/", views.compile_script, name="compile_script"),

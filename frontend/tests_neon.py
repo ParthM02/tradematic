@@ -11,6 +11,8 @@ from django.utils import timezone
 from backend.strategy_runner import main, poll_once
 from backend.recorder.paper_store import AssignmentChanged, LedgerChanged, PaperStore
 from frontend.models import Assignment, RunnerStatus, SavedStrategyVersion
+from frontend.strategy_language import compile_strategy
+from frontend.strategy_runtime import validate_artifact
 
 SOURCE = """strategy "Test strategy"
 market prediction
@@ -39,6 +41,30 @@ class StrategyWorkflowTests(TestCase):
             data=json.dumps({"enabled": enabled, "version_id": version_id}),
             content_type="application/json",
         )
+
+    def test_easy_builder_save_and_saved_page_workflow(self):
+        page = self.client.get("/saved-strategies/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Saved strategies")
+        generated = self.client.get(
+            "/api/strategy/builder/",
+            {"asset": "BTC", "strategy_name": 'A "named" strategy'},
+        )
+        self.assertEqual(generated.status_code, 200)
+        saved = self.save(generated.json()["source"])
+        self.assertEqual(saved["name"], 'A "named" strategy')
+        self.assertEqual(self.assign(True, saved["id"]).status_code, 200)
+        poll_once()
+        status = self.client.get("/api/runner/status/").json()
+        self.assertEqual(status["requested"]["version_id"], saved["id"])
+        self.assertEqual(status["reported"]["version_id"], saved["id"])
+        self.assertEqual(self.assign(False).status_code, 200)
+
+    def test_previous_compiler_artifacts_remain_valid(self):
+        legacy = compile_strategy(SOURCE, legacy_name=True)
+        self.assertEqual(legacy["strategy"]["name"], "max_daily_loss")
+        self.assertEqual(validate_artifact(legacy), legacy)
+        self.assertEqual(compile_strategy(SOURCE)["strategy"]["name"], "Test strategy")
 
     def test_save_load_activate_acknowledge_and_pause(self):
         first, second = self.save(), self.save()
