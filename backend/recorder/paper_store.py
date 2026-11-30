@@ -1,11 +1,14 @@
 """Transactional persistence for paper state and its audit events."""
 
+import json
 import logging
 import time
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
-from django.db import transaction
+from django.db import connection, transaction
+from django.utils import timezone
 
 from frontend.models import Assignment, PaperAccount, PaperEvent
 
@@ -56,6 +59,8 @@ class PaperStore:
                 log.warning("Paper ledger %s took %.2f seconds", kind, elapsed)
 
     def _commit(self, state, kind, now, data, version_id, generation):
+        if connection.vendor == "postgresql":
+            return self._commit_postgres(state, kind, now, data, version_id, generation)
         with transaction.atomic():
             if kind == "order":
                 assignment = Assignment.objects.select_for_update().filter(pk=1).first()
@@ -88,4 +93,74 @@ class PaperStore:
                 data=data,
             )
             revision = account.revision
+        self.revision = revision
+
+    def _commit_postgres(self, state, kind, now, data, version_id, generation):
+        """Persist a fenced ledger update and event in one PostgreSQL round trip."""
+        if self.revision is None:
+            raise LedgerChanged("Paper ledger changed; reload before continuing.")
+        assignment_version_id = version_id
+        order_id = data.get("order_id")
+        if order_id:
+            order = next(
+                (item for item in state.get("orders", []) if item.get("id") == order_id), None
+            )
+            if order:
+                version_id = order.get("version_id")
+        if kind == "settlement":
+            version_id = None
+        statement = """
+            WITH locked_assignment AS (
+                SELECT enabled, generation, requested_version_id
+                FROM tradematic_assignment WHERE id = 1 AND %s = 'order' FOR UPDATE
+            ), updated_account AS (
+                UPDATE tradematic_paper_account
+                SET state = %s::jsonb, revision = revision + 1, updated_at = %s
+                WHERE id = 1 AND revision = %s AND (
+                    %s <> 'order' OR EXISTS (
+                        SELECT 1 FROM locked_assignment
+                        WHERE enabled AND generation = %s AND requested_version_id = %s::uuid
+                    )
+                )
+                RETURNING revision
+            ), inserted_event AS (
+                INSERT INTO tradematic_paper_events
+                    (id, strategy_version_id, kind, event_at, data, created_at)
+                SELECT %s::uuid, %s::uuid, %s, %s, %s::jsonb, %s
+                FROM updated_account RETURNING id
+            )
+            SELECT (SELECT revision FROM updated_account),
+                   (%s <> 'order' OR EXISTS (
+                       SELECT 1 FROM locked_assignment
+                       WHERE enabled AND generation = %s AND requested_version_id = %s::uuid
+                   )), (SELECT count(*) FROM inserted_event)
+        """
+        updated_at = timezone.now()
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                statement,
+                [
+                    kind,
+                    json.dumps(state),
+                    updated_at,
+                    self.revision,
+                    kind,
+                    generation,
+                    assignment_version_id,
+                    str(uuid.uuid4()),
+                    version_id,
+                    kind,
+                    datetime.fromtimestamp(now, UTC),
+                    json.dumps(data),
+                    updated_at,
+                    kind,
+                    generation,
+                    assignment_version_id,
+                ],
+            )
+            revision, assignment_matches, events_written = cursor.fetchone()
+            if not assignment_matches:
+                raise AssignmentChanged("Strategy assignment changed; paper execution paused.")
+            if revision is None or events_written != 1:
+                raise LedgerChanged("Paper ledger changed; reload before continuing.")
         self.revision = revision
