@@ -8,7 +8,7 @@ from collections import deque
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
-from django.db import connection, transaction
+from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 
 from frontend.models import Assignment, PaperAccount, PaperEvent
@@ -65,7 +65,26 @@ class PaperStore:
 
     def _commit(self, state, kind, now, data, version_id, generation):
         if connection.vendor == "postgresql":
-            return self._commit_postgres(state, kind, now, data, version_id, generation)
+            try:
+                return self._commit_postgres(state, kind, now, data, version_id, generation)
+            except OperationalError as exc:
+                sqlstate = getattr(exc.__cause__, "sqlstate", None)
+                if connection.in_atomic_block or (sqlstate and not sqlstate.startswith("08")):
+                    raise
+                expires_at = (
+                    min(now + 2, data.get("close", float("inf"))) if kind == "order" else now + 2
+                )
+                needs_fresh_tick = kind in ("order", "fill")
+                if needs_fresh_tick and time.time() >= expires_at:
+                    raise
+                # Keep the original revision. If the first statement committed before
+                # the socket failed, the replay writes zero rows and forces a reload.
+                connection.close()
+                connection.ensure_connection()
+                if needs_fresh_tick and time.time() >= expires_at:
+                    raise
+                log.info("Retrying paper ledger %s once after a connection error", kind)
+                return self._commit_postgres(state, kind, now, data, version_id, generation)
         with transaction.atomic():
             if kind == "order":
                 assignment = Assignment.objects.select_for_update().filter(pk=1).first()

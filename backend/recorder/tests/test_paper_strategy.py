@@ -39,6 +39,31 @@ def send(engine, stream, kind, data, now):
     engine.process(stream, stream, kind, data, int(now * 1e9))
 
 
+def test_spot_updates_only_evaluate_open_markets_in_strategy_scope(monkeypatch):
+    engine = PaperEngine(initial_state(), lambda *args: None)
+    start = 1800000000
+    hourly = market(start)
+    hourly.update(
+        ticker="KXBTCD-TEST",
+        close_time=datetime.fromtimestamp(start + 3600, UTC).isoformat(),
+    )
+    send(engine, "markets", "market", hourly, start)
+    engine.set_strategy(compile_strategy(SOURCE), "version", 1)
+    send(engine, "markets", "market", market(start), start)
+    future = market(start + 900)
+    future["ticker"] = "KXBTC15M-FUTURE"
+    send(engine, "markets", "market", future, start)
+    called = []
+    monkeypatch.setattr(engine, "evaluate", lambda ticker, now: called.append(ticker))
+    spot = {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"}
+    send(engine, "coinbase", "ticker", spot, start + 1)
+    assert called == ["KXBTC15M-TEST"]
+
+    engine.set_strategy(compile_strategy(SOURCE.replace("15m", "hourly")), "version2", 2)
+    send(engine, "coinbase", "ticker", spot, start + 2)
+    assert called == ["KXBTC15M-TEST", "KXBTCD-TEST"]
+
+
 def test_feed_pause_can_expire_and_settle_without_reopening_execution():
     start = 1800000000
     end = start + 900

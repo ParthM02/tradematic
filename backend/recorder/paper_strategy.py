@@ -137,6 +137,7 @@ class PaperEngine:
         self.allowed = False
         self.ledger_online = True
         self.markets = {}
+        self.strategy_markets = {}
         self.spot = {}
         self.spot_history = {asset: deque() for asset in ("BTC", "ETH", "SOL")}
         self.history = {}
@@ -147,6 +148,9 @@ class PaperEngine:
     def set_strategy(self, artifact, version_id, generation):
         self.artifact, self.version_id, self.generation = artifact, version_id, generation
         self.allowed = artifact is not None
+        self.strategy_markets = {}
+        for ticker, market in self.markets.items():
+            self.track_strategy_market(ticker, market)
         stack = [artifact] if artifact else []
         windows = []
         while stack:
@@ -158,6 +162,15 @@ class PaperEngine:
             elif isinstance(value, list):
                 stack.extend(value)
         self.history_window = min(max(windows, default=0), WINDOW)
+
+    def track_strategy_market(self, ticker, market):
+        if self.artifact is None:
+            return
+        strategy = self.artifact["strategy"]
+        duration = 900 if strategy["contract_duration"] == "15m" else 3600
+        asset = market["asset"]
+        if asset in strategy["assets"] and market["close"] - market["open"] == duration:
+            self.strategy_markets.setdefault(asset, {})[ticker] = market
 
     def pause(self):
         self.allowed = False
@@ -257,6 +270,8 @@ class PaperEngine:
             self.markets.setdefault(ticker, {}).update(
                 asset=asset, open=opened, close=closes, strike=strike
             )
+            if previous is None:
+                self.track_strategy_market(ticker, self.markets[ticker])
             self.history.setdefault(ticker, History(self.spot_history[asset]))
         elif stream == "coinbase" and kind == "ticker":
             product = data.get("product_id", "")
@@ -274,9 +289,10 @@ class PaperEngine:
             values = {"spot.bid": bid, "spot.ask": ask, "spot.mid": bid / 2 + ask / 2}
             self.spot[asset] = (now, values)
             History(self.spot_history[asset]).append("spot", now, values, self.history_window)
-            for ticker, market in self.markets.items():
-                if market["asset"] == asset and now < market["close"]:
-                    self.evaluate(ticker, now)
+            if self.allowed:
+                for ticker, market in self.strategy_markets.get(asset, {}).items():
+                    if market["open"] <= now < market["close"]:
+                        self.evaluate(ticker, now)
         elif stream == "webull" and kind == "event-quote":
             ticker = data.get("basic", {}).get("symbol") if isinstance(data, dict) else None
             market = self.markets.get(ticker)

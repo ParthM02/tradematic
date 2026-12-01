@@ -94,7 +94,11 @@ def maintain_paused_ledger(engine, now, settlement=None):
 def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
     from backend.recorder.paper_lock import runner_lock
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    # Django may change the child process timezone after logging is configured.
+    logging.Formatter.converter = time.gmtime
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s UTC %(name)s %(levelname)s %(message)s"
+    )
     # The parent coordinates shutdown; terminal Ctrl-C targets the whole process group.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:

@@ -5,7 +5,7 @@ from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 
-from django.db import DatabaseError
+from django.db import DatabaseError, OperationalError
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
@@ -349,3 +349,37 @@ class StrategyWorkflowTests(TestCase):
         first.commit(first_state, "risk_day", timezone.now().timestamp(), {}, None, 0)
         with self.assertRaises(LedgerChanged):
             second.commit(second_state, "risk_day", timezone.now().timestamp(), {}, None, 0)
+
+    def test_paper_ledger_retries_once_at_original_revision(self):
+        store = PaperStore("100")
+        store.revision = 12
+        with (
+            patch("backend.recorder.paper_store.connection") as db,
+            patch("backend.recorder.paper_store.time.time", return_value=1001),
+            patch.object(
+                store, "_commit_postgres", side_effect=[OperationalError(), LedgerChanged()]
+            ) as write,
+        ):
+            db.vendor = "postgresql"
+            db.in_atomic_block = False
+            with self.assertRaises(LedgerChanged):
+                store.commit({}, "order", 1000, {"close": 1100}, None, 1)
+            db.close.assert_called_once()
+            db.ensure_connection.assert_called_once()
+        self.assertEqual(write.call_count, 2)
+        self.assertEqual(write.call_args_list[0], write.call_args_list[1])
+        self.assertEqual(store.revision, 12)
+
+    def test_paper_ledger_does_not_retry_tick_that_ages_during_reconnect(self):
+        store = PaperStore("100")
+        with (
+            patch("backend.recorder.paper_store.connection") as db,
+            patch("backend.recorder.paper_store.time.time", side_effect=[1001, 1003]),
+            patch.object(store, "_commit_postgres", side_effect=OperationalError()) as write,
+        ):
+            db.vendor = "postgresql"
+            db.in_atomic_block = False
+            with self.assertRaises(OperationalError):
+                store.commit({}, "order", 1000, {"close": 1100}, None, 1)
+            db.ensure_connection.assert_called_once()
+        write.assert_called_once()
