@@ -423,7 +423,7 @@ def _run(events, lost, stop, interval, capital):
                 break
             started_event = time.monotonic()
             try:
-                engine.process_with_batch(event, store.commit_batch)
+                engine.process(*event)
             except (DatabaseError, AssignmentChanged, LedgerChanged) as exc:
                 engine.pause()
                 engine.ledger_online = False

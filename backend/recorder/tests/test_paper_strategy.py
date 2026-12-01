@@ -105,39 +105,6 @@ def test_paper_signal_fills_only_on_later_quote_and_settles():
     assert [kind for kind, _ in events] == ["risk_day", "order", "fill", "settlement"]
 
 
-@pytest.mark.parametrize("write_fails", [False, True])
-def test_quote_batches_fill_and_reentry(write_fails):
-    engine = PaperEngine(initial_state("100"), lambda *_: None)
-    engine.set_strategy(
-        compile_strategy(SOURCE.replace("max_orders_per_contract 1", "")), "version", 1
-    )
-    start = 1800000000
-    send(engine, "markets", "market", market(start), start)
-    spot = {"product_id": "BTC-USD", "best_bid": "100", "best_ask": "101"}
-    send(engine, "coinbase", "ticker", spot, start + 1)
-    send(engine, "webull", "event-quote", book(), start + 2)
-    batches = []
-
-    def persist_batch(changes, version_id, generation):
-        batches.append([change[1] for change in changes])
-        assert (version_id, generation) == ("version", 1)
-        if write_fails:
-            raise RuntimeError("write failed")
-        return changes[-1][0]
-
-    event = ("webull", "webull", "event-quote", book(), (start + 3) * 10**9)
-    if write_fails:
-        with pytest.raises(RuntimeError, match="write failed"):
-            engine.process_with_batch(event, persist_batch)
-        assert [order["status"] for order in engine.state["orders"]] == ["pending"]
-        assert engine.state["cash"] == "100"
-    else:
-        engine.process_with_batch(event, persist_batch)
-        assert [order["status"] for order in engine.state["orders"]] == ["filled", "pending"]
-        assert engine.state["cash"] == "98.98"
-    assert batches == [["fill", "order"]]
-
-
 def test_invalid_or_stale_quotes_do_not_create_orders():
     engine = PaperEngine(initial_state(), lambda *args: None)
     engine.set_strategy(compile_strategy(SOURCE), "version", 1)

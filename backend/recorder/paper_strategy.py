@@ -131,7 +131,6 @@ class PaperEngine:
             raise ValueError("Unsupported paper ledger state.")
         self.state = copy.deepcopy(state)
         self.persist = persist
-        self.pending_writes = None
         self.artifact = None
         self.version_id = None
         self.generation = None
@@ -163,24 +162,8 @@ class PaperEngine:
         self.allowed = False
 
     def commit(self, state, kind, now, data):
-        if self.pending_writes is None:
-            self.persist(state, kind, now, data, self.version_id, self.generation)
-        else:
-            self.pending_writes.append((state, kind, now, data))
+        self.persist(state, kind, now, data, self.version_id, self.generation)
         self.state = state
-
-    def process_with_batch(self, event, persist_batch):
-        """Evaluate one event in order, then persist its resulting ledger changes together."""
-        original = self.state
-        changes = []
-        self.pending_writes = changes
-        try:
-            self.process(*event)
-        finally:
-            self.pending_writes = None
-            self.state = original
-            if changes:
-                self.state = persist_batch(changes, self.version_id, self.generation)
 
     def equity(self):
         value = Decimal(self.state["cash"])
