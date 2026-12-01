@@ -43,7 +43,10 @@ Neon assignment check. Open orders and positions remain at Webull.
 The **Webull reconciliation** page displays the live lease status, recent
 strategy orders, cumulative fills, official market results and broker settlement
 credits. The worker backfills results for previously filled live orders after
-migration 0007. A losing fill shows a zero gross payout. Live order
+migration 0007. A losing fill shows a zero gross payout. After migration 0008,
+the Dashboard's **Refresh** also asks the Pi for a read-only Webull account
+snapshot. The reconciliation page has its own **Refresh Webull** button.
+Live order
 history is separate from the paper reset. Unknown submissions are checked by
 client order ID and never automatically resent. An external open order or missing
 broker data pauses new orders until the account can be reconciled. A dropped

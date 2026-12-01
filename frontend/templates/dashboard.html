@@ -112,8 +112,9 @@
           <h2>System status</h2>
           <a href="{% url 'broker_reconciliation' %}">Webull reconciliation</a>
         </div>
-        <button class="quiet-button" id="refresh-runner" type="button" title="Fetch the latest report from Neon; this does not trigger a Pi poll">Refresh</button>
+        <button class="quiet-button" id="refresh-runner" type="button" title="Refresh Dashboard data and request a Webull reconciliation on the Pi">Refresh</button>
       </div>
+      <p id="broker-refresh-feedback" class="muted" role="status"></p>
       <div class="status-row">
         <span>Raspberry Pi</span><b id="pi-state">Checking…</b>
       </div>
@@ -154,6 +155,7 @@
 </div>
 <form id="paper-history-confirmation" hidden>{% csrf_token %}</form>
 <script src="/static/paper_history.js?v=5"></script>
+<script src="/static/broker_refresh.js?v=1"></script>
 <script>
 const pauseStrategyButton = document.getElementById('pause-dashboard-strategy');
 const pauseStrategyFeedback = document.getElementById('pause-strategy-feedback');
@@ -354,7 +356,22 @@ pauseStrategyButton.addEventListener('click', async () => {
   await refreshRunnerStatus();
   if (errorMessage) pauseStrategyFeedback.textContent = errorMessage;
 });
-document.getElementById('refresh-runner').addEventListener('click', refreshRunnerStatus);
+document.getElementById('refresh-runner').addEventListener('click', async () => {
+  const button = document.getElementById('refresh-runner');
+  if (button.disabled || pauseRequestInFlight || liveRequestInFlight) return;
+  await refreshRunnerStatus();
+  button.disabled = true;
+  const feedback = document.getElementById('broker-refresh-feedback');
+  const token = document.getElementById('paper-history-confirmation').elements.namedItem('csrfmiddlewaretoken').value;
+  try {
+    await requestBrokerRefresh(token, feedback);
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+  await refreshRunnerStatus();
+});
 refreshRunnerStatus();
 setInterval(refreshRunnerStatus, 900000);
 </script>

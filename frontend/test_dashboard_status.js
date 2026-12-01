@@ -11,16 +11,25 @@ async function render(data, fetchStatus = async () => ({ok:true, json:async () =
     return {
       children: [], textContent:'', disabled:false,
       addEventListener(name, fn) {this[name] = fn;},
+      setAttribute() {},
       append(value) {this.children.push(value);},
       replaceChildren() {this.children = [];},
     };
   }
-  const document = {getElementById(id) {return elements[id] ||= element();}, createElement: element};
-  vm.runInNewContext(script, {
+  const document = {
+    getElementById(id) {return elements[id] ||= element();}, createElement: element,
+    querySelectorAll() {return [];}, dispatchEvent() {},
+  };
+  elements['paper-history-confirmation'] = {elements:{namedItem: () => ({value:'token'})}};
+  const context = vm.createContext({
     document,
     fetch: fetchStatus,
+    CustomEvent: function () {},
     setInterval() {},
+    setTimeout(callback) {callback();},
   });
+  vm.runInContext(fs.readFileSync('frontend/static/broker_refresh.js', 'utf8'), context);
+  vm.runInContext(script, context);
   await new Promise(resolve => setImmediate(resolve));
   return elements;
 }
@@ -72,29 +81,40 @@ test('failed validation is not presented as confirmation', async () => {
   assert.equal(nodes['connection-badge'].textContent, 'AWAITING CONNECTION');
 });
 
-test('refresh reads the latest reported status without requesting a Pi poll', async () => {
-  const template = fs.readFileSync('frontend/templates/dashboard.html', 'utf8');
-  const script = template.split('<script>')[1].split('</script>')[0];
-  const elements = {};
-  const document = {getElementById(id) {return elements[id] ||= {textContent:'', disabled:false, addEventListener(name, fn) {this[name] = fn;}};}};
-  let calls = 0;
-  vm.runInNewContext(script, {
-    document,
-    fetch: async (url, options) => { calls++; assert.equal(url, '/api/runner/status/'); assert.equal(options.cache, 'no-store'); return {ok:true, json:async () => ({database:'postgresql', reported:{state:calls === 1 ? 'paused' : 'loaded'}})}; },
-    setInterval() {},
+test('manual refresh requests a broker observation and waits for completion', async () => {
+  const calls = [];
+  let completed = false;
+  const elements = await render(null, async (url, options) => {
+    calls.push([url, options.method || 'GET']);
+    assert.equal(options.cache, 'no-store');
+    if (url === '/api/runner/status/?dashboard=1') {
+      return {ok:true, json:async () => ({database:'postgresql', reported:{state:completed ? 'loaded' : 'paused'}})};
+    }
+    if (options.method === 'POST') {
+      assert.equal(options.headers['X-CSRFToken'], 'token');
+      return {ok:true, json:async () => ({pending:true})};
+    }
+    completed = true;
+    return {ok:true, json:async () => ({pending:false,status:'needs_review'})};
   });
-  await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements['device-metric'].textContent, 'paused');
   await elements['refresh-runner'].click();
   assert.equal(elements['device-metric'].textContent, 'loaded');
   assert.equal(elements['refresh-runner'].disabled, false);
-  assert.equal(calls, 2);
+  assert.equal(elements['broker-refresh-feedback'].textContent, 'Webull reconciliation updated.');
+  assert.deepEqual(calls, [
+    ['/api/runner/status/?dashboard=1', 'GET'],
+    ['/api/runner/status/?dashboard=1', 'GET'],
+    ['/api/broker/reconciliation/refresh/', 'POST'],
+    ['/api/broker/reconciliation/refresh/', 'GET'],
+    ['/api/runner/status/?dashboard=1', 'GET'],
+  ]);
 });
 
 test('stale or mismatched runner never appears confirmed', async () => {
-  const request = {enabled:true, generation:2, name:'Test', version:2};
+  const request = {enabled:true, generation:2, name:'Test', version:2, version_id:'version-2'};
   const stale = await render({database:'postgresql', requested:request, reported:{state:'unknown', generation:2}});
   assert.equal(stale['runner-detail'].textContent, 'Pi status is stale or unavailable');
-  const mismatch = await render({database:'postgresql', requested:request, reported:{state:'loaded', generation:2, name:'Test', version:1}});
+  const mismatch = await render({database:'postgresql', requested:request, reported:{state:'loaded', generation:2, name:'Test', version:1, version_id:'version-1'}});
   assert.equal(mismatch['runner-detail'].textContent, 'Awaiting Pi confirmation');
 });

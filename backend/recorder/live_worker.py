@@ -151,6 +151,7 @@ def coordinate(pending, reports, stop, lost, feed_ready, interval, pinned_versio
 
     from .live_broker import WebullBroker, amount
     from .live_store import LiveStore
+    from .reconcile_webull import refresh_requested_observation
 
     store = LiveStore(uuid.UUID(pinned_version) if pinned_version else None)
     broker = None
@@ -188,6 +189,7 @@ def coordinate(pending, reports, stop, lost, feed_ready, interval, pinned_versio
                     current = None
                     blocked.clear()
                     store.heartbeat()
+                    refresh_requested_observation(broker)
                     if time.monotonic() >= next_poll:
                         generation, artifact = store.assignment()
                         next_poll = time.monotonic() + interval

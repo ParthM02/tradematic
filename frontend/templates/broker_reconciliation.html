@@ -4,8 +4,13 @@
 <div class="content">
   <div class="title-row">
     <h1>Webull reconciliation<span>.</span></h1>
-    <a class="quiet-button" href="{% url 'dashboard' %}">Back to dashboard</a>
+    <div>
+      <button class="quiet-button" id="refresh-webull" type="button">Refresh Webull</button>
+      <a class="quiet-button" href="{% url 'dashboard' %}">Back to dashboard</a>
+    </div>
   </div>
+  <p id="broker-refresh-feedback" class="muted" role="status"></p>
+  <form id="broker-refresh-form" hidden>{% csrf_token %}</form>
   <p class="paper-history-note">Gross payouts use the official result and the filled quantity. Account settlement credits show cash entries posted by Webull.</p>
   {% if database_unavailable %}
     <p class="notice">Broker observations could not be loaded.</p>
@@ -93,4 +98,21 @@
     {% if not database_unavailable %}<p class="muted">No Webull account observations yet.</p>{% endif %}
   {% endfor %}
 </div>
+<script src="/static/broker_refresh.js?v=1"></script>
+<script>
+document.getElementById('refresh-webull').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  const feedback = document.getElementById('broker-refresh-feedback');
+  const token = document.getElementById('broker-refresh-form').elements.namedItem('csrfmiddlewaretoken').value;
+  try {
+    const state = await requestBrokerRefresh(token, feedback);
+    if (!state.pending) window.location.reload();
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
 {% endblock %}

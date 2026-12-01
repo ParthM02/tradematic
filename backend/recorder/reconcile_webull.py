@@ -246,6 +246,30 @@ def save_observation(environment, started_at, status, snapshot, issues):
         )
 
 
+def refresh_requested_observation(broker):
+    """Fulfill a dashboard request with HTTP reads on the Pi's existing broker client."""
+    from django.db.models import F, Q
+    from django.db.models.functions import Now
+
+    from frontend.models import BrokerObservation
+
+    request = (
+        BrokerObservation.objects.filter(environment="prod", refresh_requested_at__isnull=False)
+        .filter(Q(started_at__isnull=True) | Q(started_at__lt=F("refresh_requested_at")))
+        .annotate(db_now=Now())
+        .first()
+    )
+    if request is None:
+        return
+    started_at = max(request.db_now, request.refresh_requested_at)
+    try:
+        status, snapshot, issues = collect(broker.client, broker.account)
+    except Exception:  # noqa: BLE001 - optional observation must not disrupt live execution.
+        log.error("Requested Webull reconciliation failed")
+        status, snapshot, issues = "failed", {}, {"account": "request_failed"}
+    save_observation("prod", started_at, status, snapshot, issues)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, default=REPO_ROOT / ".env")

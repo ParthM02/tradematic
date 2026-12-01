@@ -12,7 +12,7 @@ from django.utils import timezone
 from backend.recorder.live_broker import order_observation, order_payload
 from backend.recorder.live_store import LiveStore
 from backend.recorder.live_worker import LiveEngine, coordinate
-from backend.recorder.reconcile_webull import SnapshotError
+from backend.recorder.reconcile_webull import SnapshotError, refresh_requested_observation
 from frontend.models import Assignment, LiveOrder, LiveRunner, LiveSettlement
 from frontend.strategy_language import compile_strategy
 
@@ -136,6 +136,30 @@ class LiveWorkflowTests(TestCase):
         self.assertEqual(activity["settlements"][0]["ticker"], TICKER)
         self.request()
         self.assertNotIn("live_activity", self.client.get("/api/runner/status/?dashboard=1").json())
+
+    def test_dashboard_reconciliation_queues_once_and_reports_the_fresh_observation(self):
+        url = "/api/broker/reconciliation/refresh/"
+        self.assertEqual(self.client.post(url).status_code, 409)
+        self.store.heartbeat()
+        self.assertEqual(self.client.post(url, REMOTE_ADDR="10.0.0.1").status_code, 403)
+        self.assertEqual(self.client.post(url).status_code, 202)
+        self.assertTrue(self.client.post(url).json()["pending"])
+        self.assertTrue(self.client.get(url).json()["pending"])
+        broker = SimpleNamespace(client=object(), account="event-account")
+        snapshot = {"open_orders": []}
+        with patch(
+            "backend.recorder.reconcile_webull.collect",
+            return_value=("needs_review", snapshot, {"fills": "individual_us_executions_unverified"}),
+        ) as collect:
+            refresh_requested_observation(broker)
+            refresh_requested_observation(broker)
+        collect.assert_called_once_with(broker.client, broker.account)
+        result = self.client.get(url).json()
+        self.assertFalse(result["pending"])
+        self.assertIsNotNone(result["observed_at"])
+        self.assertEqual(result["status"], "needs_review")
+        self.assertContains(self.client.get("/broker-reconciliation/"), "Open orders (0)")
+        self.assertEqual(self.client.post(url).status_code, 202)
 
     def test_cumulative_fill_and_cash_activity_reconcile_once(self):
         self.store.heartbeat()

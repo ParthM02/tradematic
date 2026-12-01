@@ -98,6 +98,7 @@ class BrokerObservation(models.Model):
     """Latest read-only Webull observation per environment."""
 
     environment = models.CharField(max_length=12, primary_key=True)
+    refresh_requested_at = models.DateTimeField(null=True)
     started_at = models.DateTimeField(null=True)
     observed_at = models.DateTimeField(null=True)
     status = models.CharField(max_length=20, default="failed")

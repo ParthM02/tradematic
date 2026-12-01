@@ -444,6 +444,44 @@ def broker_reconciliation(request):
     })
 
 
+@require_http_methods(["GET", "POST"])
+@never_cache
+@database_endpoint
+def broker_refresh(request):
+    if not local_request(request):
+        return JsonResponse({"error": "Webull reconciliation is available only locally."}, status=403)
+    if request.method == "POST":
+        if not LiveRunner.objects.filter(pk=1, owner__isnull=False, lease_until__gt=Now()).exists():
+            return JsonResponse({"error": "The Pi’s Webull worker is unavailable."}, status=409)
+        with transaction.atomic():
+            BrokerObservation.objects.get_or_create(environment="prod")
+            observation = (
+                BrokerObservation.objects.select_for_update()
+                .annotate(db_now=Now())
+                .get(pk="prod")
+            )
+            if not observation.refresh_requested_at or (
+                observation.started_at and observation.started_at >= observation.refresh_requested_at
+            ):
+                observation.refresh_requested_at = max(
+                    observation.db_now,
+                    observation.started_at + timedelta(microseconds=1)
+                    if observation.started_at else observation.db_now,
+                )
+                observation.save(update_fields=["refresh_requested_at"])
+    else:
+        observation = BrokerObservation.objects.filter(pk="prod").first()
+
+    pending = bool(observation and observation.refresh_requested_at and (
+        not observation.started_at or observation.started_at < observation.refresh_requested_at
+    ))
+    return JsonResponse({
+        "pending": pending,
+        "observed_at": observation.observed_at if observation else None,
+        "status": observation.status if observation and observation.observed_at else None,
+    }, status=202 if pending and request.method == "POST" else 200)
+
+
 def replay(request):
     try:
         q = request.GET
