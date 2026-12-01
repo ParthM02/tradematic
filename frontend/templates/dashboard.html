@@ -13,22 +13,31 @@
       <label>DEVICE STATUS</label><strong id="device-metric">—</strong
       ><small>Based on the latest Pi poll</small>
     </div>
-    <div class="metric">
+    <div class="metric" data-trading-mode="paper" hidden>
       <label>REALIZED PAPER P&L</label><strong id="paper-pnl">—</strong
       ><small>Settled paper contracts</small>
     </div>
-    <div class="metric">
+    <div class="metric" data-trading-mode="paper" hidden>
       <label>PAPER FILLS</label><strong id="paper-fills">—</strong><small>Simulated fills in history</small>
     </div>
-    <div class="metric">
+    <div class="metric" data-trading-mode="paper" hidden>
       <label>OPEN CONTRACTS</label><strong id="paper-open-contracts">—</strong><small>Filled, awaiting settlement</small>
+    </div>
+    <div class="metric" data-trading-mode="live" hidden>
+      <label>SETTLEMENT CREDITS</label><strong id="live-settlement-credits">—</strong><small>Webull account payouts</small>
+    </div>
+    <div class="metric" data-trading-mode="live" hidden>
+      <label>LIVE CONTRACTS FILLED</label><strong id="live-filled-contracts">—</strong><small>Cumulative strategy fills</small>
+    </div>
+    <div class="metric" data-trading-mode="live" hidden>
+      <label>WORKING LIVE ORDERS</label><strong id="live-working-orders">—</strong><small>Broker-reported open strategy orders</small>
     </div>
     <div class="metric">
       <label>LAST POLL</label><strong id="poll-metric">—</strong
       ><small>UTC</small>
     </div>
   </div>
-  <section class="panel paper-portfolio" aria-labelledby="paper-portfolio-title">
+  <section class="panel paper-portfolio" aria-labelledby="paper-portfolio-title" data-trading-mode="paper" hidden>
     <div class="panel-head"><h2 id="paper-portfolio-title">Paper portfolio</h2></div>
     <p id="paper-portfolio-message" role="status" class="muted">Loading portfolio…</p>
     <div id="paper-portfolio-data" hidden>
@@ -63,7 +72,7 @@
     </div>
   </section>
   <div class="grid">
-    <section class="panel big">
+    <section class="panel big" data-trading-mode="paper" hidden>
       <div class="panel-head">
         <div>
           <div class="eyebrow">SIMULATED ORDERS</div>
@@ -77,7 +86,24 @@
         <table class="paper-history"><thead><tr><th>SUBMITTED · UTC</th><th>CONTRACT / STRATEGY</th><th>ORDER</th><th>STATUS</th><th>FILL</th><th>RESULT</th><th>P&amp;L</th></tr></thead><tbody id="paper-history-rows"></tbody></table>
       </div>
       <button type="button" class="quiet-button paper-history-more" id="paper-history-more" hidden>Load more</button>
-      <form id="paper-history-confirmation" hidden>{% csrf_token %}</form>
+    </section>
+    <section class="panel big" data-trading-mode="live" aria-labelledby="live-orders-title" hidden>
+      <div class="panel-head"><h2 id="live-orders-title">Live trade history</h2></div>
+      <p id="live-orders-empty" class="paper-history-note">No live strategy orders to show.</p>
+      <div id="live-orders-table" class="portfolio-table-wrap" hidden>
+        <table class="paper-history portfolio-table">
+          <thead><tr><th scope="col">Submitted UTC</th><th scope="col">Contract / strategy</th><th scope="col">Side</th><th scope="col">Status</th><th scope="col">Filled</th><th scope="col">Fill price</th><th scope="col">Result</th><th scope="col">Gross payout</th></tr></thead>
+          <tbody id="live-orders"></tbody>
+        </table>
+      </div>
+      <h3>Account settlement credits</h3>
+      <p id="live-settlements-empty" class="paper-history-note">No Webull settlement credits to show.</p>
+      <div id="live-settlements-table" class="portfolio-table-wrap" hidden>
+        <table class="paper-history portfolio-table">
+          <thead><tr><th scope="col">Posted UTC</th><th scope="col">Contract</th><th scope="col">Credit</th></tr></thead>
+          <tbody id="live-settlements"></tbody>
+        </table>
+      </div>
     </section>
     <section class="panel">
       <div class="panel-head">
@@ -126,6 +152,8 @@
     <a class="button" href="/playground/">Open strategy lab</a>
   </div>
 </div>
+<form id="paper-history-confirmation" hidden>{% csrf_token %}</form>
+<script src="/static/paper_history.js?v=5"></script>
 <script>
 const pauseStrategyButton = document.getElementById('pause-dashboard-strategy');
 const pauseStrategyFeedback = document.getElementById('pause-strategy-feedback');
@@ -134,6 +162,43 @@ const liveFeedback = document.getElementById('dashboard-live-feedback');
 let pauseRequestInFlight = false;
 let liveRequestInFlight = false;
 let requestedStrategy = null;
+
+const usd = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'});
+const contracts = new Intl.NumberFormat('en-US', {maximumFractionDigits: 8});
+
+function renderTable(id, entries, values) {
+  const rows = document.getElementById(id);
+  rows.replaceChildren();
+  document.getElementById(id + '-empty').hidden = entries.length > 0;
+  document.getElementById(id + '-table').hidden = entries.length === 0;
+  for (const entry of entries) {
+    const row = document.createElement('tr');
+    for (const value of values(entry)) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    rows.append(row);
+  }
+}
+
+function renderLiveActivity(activity) {
+  const utc = timestamp => new Date(timestamp).toISOString().slice(0, 19).replace('T', ' ');
+  document.getElementById('live-settlement-credits').textContent = usd.format(activity.settlement_credits);
+  document.getElementById('live-filled-contracts').textContent = contracts.format(activity.filled_contracts);
+  document.getElementById('live-working-orders').textContent = contracts.format(activity.working_orders);
+  renderTable('live-orders', activity.orders, order => [
+    utc(order.submitted_at), `${order.ticker} · ${order.strategy_name} v${order.strategy_version}`,
+    order.side.toUpperCase(), order.settled_at ? 'Settled' : order.status,
+    `${contracts.format(order.filled_quantity)} / ${order.quantity}`,
+    order.filled_price === null ? '—' : `${contracts.format(Number(order.filled_price) * 100)}¢`,
+    order.settlement_outcome?.toUpperCase() || '—',
+    order.settled_at ? usd.format(order.side === order.settlement_outcome ? order.filled_quantity : 0) : '—'
+  ]);
+  renderTable('live-settlements', activity.settlements, entry => [
+    utc(entry.occurred_at), entry.ticker, usd.format(entry.amount)
+  ]);
+}
 
 function renderPaperPortfolio(paper) {
   const portfolio = paper?.portfolio;
@@ -144,25 +209,9 @@ function renderPaperPortfolio(paper) {
   message.textContent = portfolio?.error || paper?.error || 'No paper portfolio recorded yet.';
   if (details.hidden) return;
 
-  const usd = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'});
   document.getElementById('portfolio-cash').textContent = usd.format(paper.cash);
   document.getElementById('portfolio-reserved').textContent = usd.format(portfolio.reserved_cash);
   document.getElementById('portfolio-available').textContent = usd.format(portfolio.available_cash);
-  function renderTable(id, entries, values) {
-    const rows = document.getElementById(id);
-    rows.replaceChildren();
-    document.getElementById(id + '-empty').hidden = entries.length > 0;
-    document.getElementById(id + '-table').hidden = entries.length === 0;
-    for (const entry of entries) {
-      const row = document.createElement('tr');
-      for (const value of values(entry)) {
-        const cell = document.createElement('td');
-        cell.textContent = value;
-        row.append(cell);
-      }
-      rows.append(row);
-    }
-  }
   renderTable('portfolio-positions', portfolio.positions, position => [
     position.ticker, position.side.toUpperCase(), position.quantity,
     `${(Number(position.average_cost) * 100).toFixed(2)}¢`, usd.format(position.cost_basis)
@@ -181,7 +230,7 @@ async function refreshRunnerStatus() {
   button.disabled = true;
   button.textContent = 'Refreshing…';
   try {
-    const response = await fetch('/api/runner/status/', {cache: 'no-store'});
+    const response = await fetch('/api/runner/status/?dashboard=1', {cache: 'no-store'});
     if (!response.ok) throw new Error();
     const data = await response.json();
     requestedStrategy = data.requested;
@@ -212,18 +261,27 @@ async function refreshRunnerStatus() {
     document.getElementById('device-metric').textContent = worker?.state || '—';
     document.getElementById('poll-metric').textContent = worker?.last_poll ? new Date(worker.last_poll).toISOString().slice(11, 19) : '—';
     document.getElementById('runner-detail').textContent = liveMode ? 'Live runner status' : sameGeneration && worker.state === 'error' ? 'Paper strategy paused' : data.paper?.daily_halted ? 'Paper daily-loss limit reached' : matched ? 'Request last confirmed by Pi' : worker?.state === 'unknown' ? 'Pi status is stale or unavailable' : 'Awaiting Pi confirmation';
-    if (data.paper && !data.paper.error) {
-      document.getElementById('paper-pnl').textContent = `$${Number(data.paper.realized_pnl).toFixed(2)}`;
-      document.getElementById('paper-fills').textContent = String(data.paper.fills);
-      document.getElementById('paper-open-contracts').textContent = data.paper.open_contracts ?? '—';
+    if (liveMode) {
+      renderLiveActivity(data.live_activity);
+    } else {
+      const paper = data.paper;
+      document.getElementById('paper-pnl').textContent = paper?.realized_pnl != null ? usd.format(paper.realized_pnl) : '—';
+      document.getElementById('paper-fills').textContent = paper?.fills ?? '—';
+      document.getElementById('paper-open-contracts').textContent = paper?.open_contracts ?? '—';
+      renderPaperPortfolio(paper);
     }
-    renderPaperPortfolio(data.paper);
+    const mode = liveMode ? 'live' : 'paper';
+    for (const section of document.querySelectorAll('[data-trading-mode]')) {
+      section.hidden = section.dataset.tradingMode !== mode;
+    }
+    document.dispatchEvent(new CustomEvent('dashboard:mode', {detail: mode}));
     document.getElementById('runner-message').textContent = liveMode ? worker?.reason || worker?.state || 'Live runner unavailable.' : worker?.last_poll ? `Last successful poll: ${worker.last_poll}. ${worker.reason || ''}` : 'No successful Pi poll recorded.';
     pauseStrategyButton.disabled = !data.requested?.enabled;
   } catch {
     requestedStrategy = null;
     liveFeedback.textContent = 'Could not load trading mode.';
-    renderPaperPortfolio({error: 'Could not load the paper portfolio.'});
+    for (const section of document.querySelectorAll('[data-trading-mode]')) section.hidden = true;
+    document.dispatchEvent(new CustomEvent('dashboard:mode', {detail: null}));
     database.textContent = 'Unavailable';
     document.getElementById('pi-state').textContent = 'Unknown';
     document.getElementById('requested-state').textContent = 'Unknown';
@@ -300,5 +358,4 @@ document.getElementById('refresh-runner').addEventListener('click', refreshRunne
 refreshRunnerStatus();
 setInterval(refreshRunnerStatus, 900000);
 </script>
-<script src="/static/paper_history.js?v=4"></script>
 {% endblock %}

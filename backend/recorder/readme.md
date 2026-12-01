@@ -25,10 +25,13 @@ current recorder in the same tmux session with both trading workers enabled:
 
 ```sh
 uv run --frozen --only-group recorder --only-group paper \
-  python -m django migrate --settings frontend.settings
+  python -m django migrate --settings frontend.settings --skip-checks
 uv run --frozen --only-group recorder --only-group paper \
   python -m backend.recorder --strategy-runner
 ```
+
+The migration command skips Django's frontend URL checks because the Pi worker
+install includes the database dependencies and omits the frontend packages.
 
 The recorder keeps recording with a single Webull quote stream. Enable the
 desired version in **Saved Strategies**, then turn on **Live trading** in the
@@ -38,7 +41,9 @@ version. The worker checks activation every 900 seconds by default. For a demons
 Neon assignment check. Open orders and positions remain at Webull.
 
 The **Webull reconciliation** page displays the live lease status, recent
-strategy orders, cumulative fills and broker settlement credits. Live order
+strategy orders, cumulative fills, official market results and broker settlement
+credits. The worker backfills results for previously filled live orders after
+migration 0007. A losing fill shows a zero gross payout. Live order
 history is separate from the paper reset. Unknown submissions are checked by
 client order ID and never automatically resent. An external open order or missing
 broker data pauses new orders until the account can be reconciled. A dropped

@@ -114,6 +114,29 @@ class LiveWorkflowTests(TestCase):
             )
         self.assertEqual(LiveOrder.objects.count(), 1)
 
+    def test_dashboard_live_mode_returns_live_activity_even_when_paused(self):
+        self.store.heartbeat()
+        self.request(mode="live")
+        generation, artifact = self.store.assignment()
+        order = self.intent(generation, artifact)
+        self.store.record_broker_state(
+            {order.client_id: ("PARTIALLY_FILLED", "broker-id", Decimal("0.25"), Decimal("0.55"))},
+            [("credit", TICKER, Decimal(2), self.now)],
+        )
+        self.request(enabled=False)
+        data = self.client.get("/api/runner/status/?dashboard=1").json()
+        activity = data["live_activity"]
+        self.assertEqual(data["requested"]["mode"], "live")
+        self.assertFalse(data["requested"]["enabled"])
+        self.assertIsNone(data["paper"])
+        self.assertEqual(Decimal(activity["filled_contracts"]), Decimal("0.25"))
+        self.assertEqual(activity["working_orders"], 1)
+        self.assertEqual(Decimal(activity["settlement_credits"]), Decimal(2))
+        self.assertEqual(activity["orders"][0]["strategy_name"], "Live workflow")
+        self.assertEqual(activity["settlements"][0]["ticker"], TICKER)
+        self.request()
+        self.assertNotIn("live_activity", self.client.get("/api/runner/status/?dashboard=1").json())
+
     def test_cumulative_fill_and_cash_activity_reconcile_once(self):
         self.store.heartbeat()
         self.request(mode="live")
@@ -159,6 +182,29 @@ class LiveWorkflowTests(TestCase):
         self.assertEqual(projected[1]["status"], "pending")
         self.assertEqual(exposure, Decimal("0.625"))
         self.assertEqual(funds, Decimal(3))
+
+    def test_official_market_result_settles_losing_fill_without_a_cash_credit(self):
+        self.store.heartbeat()
+        self.request(mode="live")
+        generation, artifact = self.store.assignment()
+        order = self.intent(generation, artifact)
+        self.store.record_broker_state(
+            {order.client_id: ("FILLED", "broker-order", Decimal(1), Decimal("0.55"))},
+            [],
+        )
+        settled = order.expires_at + timedelta(seconds=5)
+        self.assertEqual(self.store.unresolved_settlement_tickers(settled), [TICKER])
+        self.store.record_market_results([(TICKER, "no", settled)])
+        self.store.record_market_results([(TICKER, "no", settled)])
+        order.refresh_from_db()
+        self.assertEqual(order.settlement_outcome, "no")
+        self.assertEqual(order.gross_payout, 0)
+        self.assertEqual(self.store.unresolved_settlement_tickers(settled), [])
+        self.assertFalse(LiveSettlement.objects.exists())
+        self.assertContains(self.client.get("/broker-reconciliation/"), "$0.00")
+        activity = self.client.get("/api/runner/status/?dashboard=1").json()["live_activity"]
+        self.assertEqual(activity["orders"][0]["settlement_outcome"], "no")
+        self.assertTrue(activity["orders"][0]["settled_at"])
 
     def test_daily_loss_latch_survives_lease_transfer(self):
         self.store.heartbeat()

@@ -11,13 +11,14 @@ import markdown
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Max, Q
+from django.db.models import Count, F, Max, Q, Sum
 from django.db.models.functions import Now
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from backend.recorder.live_broker import WORKING
 from backend.recorder.paper_strategy import initial_state
 from frontend import easy_strategy, engine, script_replay, strategy_language
 from frontend import market_viewer as viewer
@@ -202,6 +203,7 @@ def request_assignment(request):
 
 
 @require_http_methods(["GET"])
+@never_cache
 @database_endpoint
 def runner_status(request):
     if not local_request(request):
@@ -210,7 +212,9 @@ def runner_status(request):
         Assignment.objects.filter(pk=1).select_related("requested_version__strategy").first()
     )
     status = RunnerStatus.objects.filter(pk=1).select_related("loaded_version__strategy").first()
-    paper = PaperAccount.objects.filter(pk=1).first()
+    dashboard = request.GET.get("dashboard") == "1"
+    live_dashboard = dashboard and assignment and assignment.mode == "live"
+    paper = None if live_dashboard else PaperAccount.objects.filter(pk=1).first()
     summary = None
     if paper:
         try:
@@ -237,6 +241,7 @@ def runner_status(request):
         {
             "database": connection.vendor,
             "paper": summary,
+            **({"live_activity": live_dashboard_activity()} if live_dashboard else {}),
             "live": {
                 "state": live.status if live_fresh or live.status == "stopped" else "unknown",
                 "reason": live.reason if live_fresh else "",
@@ -274,6 +279,31 @@ def runner_status(request):
             else None,
         }
     )
+
+
+def live_dashboard_activity():
+    orders = LiveOrder.objects.all()
+    settlements = LiveSettlement.objects.all()
+    return {
+        **orders.aggregate(
+            filled_contracts=Sum("filled_quantity", default=0),
+            working_orders=Count("pk", filter=Q(status__in=WORKING, settled_at__isnull=True)),
+        ),
+        "settlement_credits": settlements.aggregate(total=Sum("amount", default=0))["total"],
+        "orders": list(
+            orders.order_by("-submitted_at", "-client_id").values(
+                "submitted_at", "ticker", "side", "status", "quantity", "filled_quantity",
+                "filled_price", "settlement_outcome", "settled_at",
+                strategy_name=F("version__strategy__name"),
+                strategy_version=F("version__version_number"),
+            )[:25]
+        ),
+        "settlements": list(
+            settlements.order_by("-occurred_at", "-activity_id").values(
+                "occurred_at", "ticker", "amount",
+            )[:25]
+        ),
+    }
 
 
 @require_http_methods(["GET"])

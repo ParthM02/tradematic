@@ -3,11 +3,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 function node() { return {children:[], listeners:{}, textContent:'', hidden:false, disabled:false, append(x){this.children.push(x);}, replaceChildren(){this.children=[];}, addEventListener(k,f){this.listeners[k]=f;}}; }
-function setup(fetch, confirm = () => true) {
+function setup(fetch, confirm = () => true, initialMode = 'paper') {
   const ids = ['paper-history-rows','paper-history-message','paper-history-table','paper-history-more','paper-history-clear','paper-history-confirmation','refresh-runner'];
   const elements = Object.fromEntries(ids.map(id => [id,node()]));
   elements['paper-history-confirmation'].elements = {namedItem: () => ({value:'csrf'})};
-  vm.runInNewContext(fs.readFileSync('frontend/static/paper_history.js','utf8'), {document:{getElementById: id => elements[id], createElement: node}, fetch, window:{confirm}, refreshRunnerStatus(){}, setInterval(){}, Date, Number, Math});
+  const document = node();
+  document.getElementById = id => elements[id];
+  document.createElement = node;
+  elements.setMode = detail => document.listeners['dashboard:mode']({detail});
+  vm.runInNewContext(fs.readFileSync('frontend/static/paper_history.js','utf8'), {document, fetch, window:{confirm}, refreshRunnerStatus(){ elements.setMode('paper'); }, Date, Number, Math});
+  elements.setMode(initialMode);
   return elements;
 }
 const response = data => ({ok:true, json:async () => data});
@@ -22,6 +27,21 @@ test('shows saved settled orders and loads subsequent pages', async () => {
   await els['paper-history-more'].listeners.click();
   assert.equal(els['paper-history-rows'].children.length,2);
   assert.equal(els['paper-history-more'].hidden,true);
+});
+test('loads paper history only while the Dashboard is in paper mode', async () => {
+  const urls = [];
+  const els = setup(async url => {
+    urls.push(url);
+    return response({orders:[], next_offset:null});
+  }, () => true, 'live');
+  assert.deepEqual(urls, []);
+  els.setMode('paper');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(urls, ['/api/paper/orders/?offset=0']);
+  els.setMode('live');
+  assert.equal(els['paper-history-clear'].disabled, true);
+  await els['paper-history-more'].listeners.click();
+  assert.equal(urls.length, 1);
 });
 test('clear sends a confirmed CSRF-protected POST and reloads history', async () => {
   const writes = [];
@@ -41,6 +61,7 @@ test('clear sends a confirmed CSRF-protected POST and reloads history', async ()
   assert.equal(writes.length, 0);
   confirmed = true;
   await els['paper-history-clear'].listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(writes.length, 1);
   assert.equal(els['paper-history-table'].hidden, true);
 });

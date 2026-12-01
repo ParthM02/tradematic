@@ -147,6 +147,14 @@ class LiveOrder(models.Model):
     broker_order_id = models.CharField(max_length=96, blank=True)
     filled_quantity = models.DecimalField(max_digits=24, decimal_places=8, default=0)
     filled_price = models.DecimalField(max_digits=12, decimal_places=8, null=True)
+    settlement_outcome = models.CharField(max_length=3, blank=True, default="", db_default="")
+    settled_at = models.DateTimeField(null=True)
+
+    @property
+    def gross_payout(self):
+        if not self.settlement_outcome or not self.filled_quantity:
+            return None
+        return self.filled_quantity if self.side == self.settlement_outcome else 0
 
     class Meta:
         db_table = "tradematic_live_orders"

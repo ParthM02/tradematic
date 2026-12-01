@@ -6,7 +6,7 @@
     <h1>Webull reconciliation<span>.</span></h1>
     <a class="quiet-button" href="{% url 'dashboard' %}">Back to dashboard</a>
   </div>
-  <p class="paper-history-note">Filled quantities are cumulative Webull order totals. Settlement amounts are cash entries from Webull.</p>
+  <p class="paper-history-note">Gross payouts use the official result and the filled quantity. Account settlement credits show cash entries posted by Webull.</p>
   {% if database_unavailable %}
     <p class="notice">Broker observations could not be loaded.</p>
   {% endif %}
@@ -19,16 +19,18 @@
     {% if orders %}
     <h3>Recent live strategy orders</h3>
     <div class="portfolio-table-wrap"><table class="paper-history portfolio-table">
-      <thead><tr><th scope="col">Submitted UTC</th><th scope="col">Contract</th><th scope="col">Side</th><th scope="col">Status</th><th scope="col">Filled</th><th scope="col">Fill price (USD)</th></tr></thead>
+      <thead><tr><th scope="col">Submitted UTC</th><th scope="col">Contract</th><th scope="col">Side</th><th scope="col">Status</th><th scope="col">Filled</th><th scope="col">Fill price (USD)</th><th scope="col">Result</th><th scope="col">Gross payout</th></tr></thead>
       <tbody>{% for order in orders %}
         <tr><td>{{ order.submitted_at|date:"Y-m-d H:i:s" }}<br><small>{{ order.client_id }}</small></td>
-          <td>{{ order.ticker }}</td><td>{{ order.side|upper }}</td><td>{{ order.status }}</td>
-          <td>{{ order.filled_quantity|floatformat:"-2" }} / {{ order.quantity }}</td><td>{{ order.filled_price|default_if_none:"—" }}</td></tr>
+          <td>{{ order.ticker }}</td><td>{{ order.side|upper }}</td><td>{% if order.settled_at %}Settled{% else %}{{ order.status }}{% endif %}</td>
+          <td>{{ order.filled_quantity|floatformat:"-2" }} / {{ order.quantity }}</td><td>{{ order.filled_price|default_if_none:"—" }}</td>
+          <td>{{ order.settlement_outcome|upper|default:"—" }}</td>
+          <td>{% if order.settled_at %}${{ order.gross_payout|floatformat:"2" }}{% else %}—{% endif %}</td></tr>
       {% endfor %}</tbody>
     </table></div>
     {% else %}<p class="muted">No live strategy orders yet.</p>{% endif %}
     {% if settlements %}
-    <h3>Recent account settlements</h3>
+    <h3>Recent account settlement credits</h3>
     <div class="portfolio-table-wrap"><table class="paper-history portfolio-table">
       <thead><tr><th scope="col">Posted UTC</th><th scope="col">Contract</th><th scope="col">Credit (USD)</th></tr></thead>
       <tbody>{% for entry in settlements %}

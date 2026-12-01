@@ -101,6 +101,38 @@ class LiveStore:
             if (row.ticker, row.amount, row.occurred_at) != (ticker, amount_paid, occurred_at):
                 raise SnapshotError("conflicting_settlement_activity")
 
+    def unresolved_settlement_tickers(self, now):
+        return list(
+            LiveOrder.objects.filter(
+                filled_quantity__gt=0,
+                expires_at__lte=now,
+                settled_at__isnull=True,
+            )
+            .order_by("ticker")
+            .values_list("ticker", flat=True)
+            .distinct()[:48]
+        )
+
+    @transaction.atomic
+    def record_market_results(self, results):
+        self._locked(require_owner=True)
+        for ticker, outcome, settled_at in results:
+            contract_orders = LiveOrder.objects.filter(
+                ticker=ticker,
+                filled_quantity__gt=0,
+                expires_at__lte=settled_at,
+            )
+            if (
+                contract_orders.filter(settled_at__isnull=False)
+                .exclude(settlement_outcome=outcome)
+                .exists()
+            ):
+                raise SnapshotError("conflicting_market_result")
+            contract_orders.filter(settled_at__isnull=True).update(
+                settlement_outcome=outcome,
+                settled_at=settled_at,
+            )
+
     @transaction.atomic
     def mark_risk(self, equity, daily_limit):
         row = self._locked(require_owner=True)

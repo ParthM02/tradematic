@@ -3,8 +3,10 @@
 import logging
 import re
 import time
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 
 from .config import from_env
 from .probe_webull import response_body
@@ -91,6 +93,7 @@ def order_payload(order):
 class WebullBroker:
     def __init__(self):
         from webull.core.client import ApiClient
+        from webull.data.data_client import DataClient
         from webull.trade.trade_client import TradeClient
 
         cfg = from_env()
@@ -109,6 +112,7 @@ class WebullBroker:
         api.set_token_dir(str(cfg.token_dir))
         api.set_stream_logger(log_level=logging.CRITICAL + 1)
         self.client = TradeClient(api)
+        self.instruments = DataClient(api).instrument
         self.account = account_id(
             rows(read(self.client.account_v2.get_account_list), "accounts"), None
         )
@@ -166,6 +170,31 @@ class WebullBroker:
                 }
             )
         return result
+
+    def market_results(self, tickers, now):
+        series = defaultdict(list)
+        for ticker in tickers:
+            series[ticker.split("-", 1)[0]].append(ticker)
+        for symbol, contracts in series.items():
+            response = read(
+                partial(
+                    self.instruments.list_event_instruments,
+                    series_symbol=symbol,
+                    symbols=contracts,
+                )
+            )
+            for row in rows(response):
+                ticker = row.get("symbol")
+                outcome = str(row.get("settlement_result", "")).lower()
+                settled_at = row.get("settlement_time")
+                if ticker not in contracts or outcome not in {"yes", "no"} or not settled_at:
+                    continue
+                try:
+                    settled_at = datetime.fromisoformat(settled_at)
+                except (ValueError, TypeError):
+                    continue
+                if settled_at.tzinfo is not None and settled_at <= now:
+                    yield ticker, outcome, settled_at
 
     def settlements(self, now):
         def stamp(value):

@@ -197,11 +197,18 @@ def coordinate(pending, reports, stop, lost, feed_ready, interval, pinned_versio
                         if index and stop.wait(1.05):
                             return
                         observed[order.client_id] = broker.order(order)
-                    settlements = []
-                    if time.monotonic() >= next_settlement:
-                        settlements = list(broker.settlements(now))
+                    settlement_due = time.monotonic() >= next_settlement
+                    settlements = list(broker.settlements(now)) if settlement_due else []
                     store.record_broker_state(observed, settlements)
-                    if time.monotonic() >= next_settlement:
+                    if settlement_due:
+                        tickers = store.unresolved_settlement_tickers(now)
+                        if tickers:
+                            try:
+                                store.record_market_results(
+                                    list(broker.market_results(tickers, now))
+                                )
+                            except SnapshotError as exc:
+                                log.warning("Live market results will be retried (%s)", exc)
                         next_settlement = time.monotonic() + 60
                     if artifact:
                         balances = broker.balances()

@@ -5,6 +5,7 @@
   const more = document.getElementById('paper-history-more');
   const clear = document.getElementById('paper-history-clear');
   let generation = 0, nextOffset = null, loading = false, shown = 0;
+  let active = false;
   const statuses = {pending: 'Pending', filled: 'Filled · open', settled: 'Settled', expired: 'Expired', unfilled: 'Unfilled'};
   function stamp(value) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
@@ -47,6 +48,7 @@
     message.textContent = shown ? `${shown} order${shown === 1 ? '' : 's'} shown · newest first` : 'No paper orders to show.';
   }
   async function refresh() {
+    if (!active) return;
     const requestGeneration = ++generation;
     loading = true; more.disabled = true; clear.disabled = true; message.textContent = 'Loading paper history…';
     try { await fetchPage(0, requestGeneration); }
@@ -54,7 +56,7 @@
     finally { if (requestGeneration === generation) { loading = false; more.disabled = false; } }
   }
   more.addEventListener('click', async () => {
-    if (loading || nextOffset === null) return;
+    if (!active || loading || nextOffset === null) return;
     const requestGeneration = generation, offset = nextOffset;
     loading = true; more.disabled = true;
     try { await fetchPage(offset, requestGeneration); }
@@ -62,11 +64,12 @@
     finally { if (requestGeneration === generation) { loading = false; more.disabled = false; } }
   });
   clear.addEventListener('click', async () => {
-    if (clear.disabled || loading) return;
+    if (!active || clear.disabled || loading) return;
     if (!window.confirm('Reset the paper account? This permanently deletes all paper history, pending orders, and open positions from Neon and restores starting cash. An enabled strategy can start placing new paper orders immediately.')) return;
     clear.disabled = true;
     more.disabled = true;
     loading = true;
+    const requestGeneration = generation;
     message.textContent = 'Clearing paper history…';
     try {
       const form = document.getElementById('paper-history-confirmation');
@@ -77,16 +80,29 @@
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not clear paper history.');
-      await Promise.all([refresh(), refreshRunnerStatus()]);
+      await refreshRunnerStatus();
+      if (requestGeneration === generation) await refresh();
     } catch (error) {
-      message.textContent = error.message;
-      clear.disabled = false;
+      if (requestGeneration === generation) {
+        message.textContent = error.message;
+        clear.disabled = false;
+      }
     } finally {
-      loading = false;
-      more.disabled = false;
+      if (requestGeneration === generation) {
+        loading = false;
+        more.disabled = false;
+      }
     }
   });
-  document.getElementById('refresh-runner').addEventListener('click', refresh);
-  refresh();
-  setInterval(refresh, 900000);
+  document.addEventListener('dashboard:mode', event => {
+    active = event.detail === 'paper';
+    if (active) {
+      refresh();
+    } else {
+      generation++;
+      loading = false;
+      nextOffset = null;
+      clear.disabled = true;
+    }
+  });
 })();
