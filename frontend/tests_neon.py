@@ -12,7 +12,8 @@ from django.utils import timezone
 from backend.strategy_runner import main, poll_once
 from backend.recorder.paper_store import AssignmentChanged, LedgerChanged, PaperStore
 from backend.recorder.paper_worker import poll_unchanged
-from frontend.models import Assignment, PaperAccount, PaperEvent, RunnerStatus, SavedStrategyVersion
+from backend.recorder.reconcile_webull import save_observation
+from frontend.models import Assignment, BrokerObservation, PaperAccount, PaperEvent, RunnerStatus, SavedStrategyVersion
 from frontend.strategy_language import compile_strategy
 from frontend.strategy_runtime import validate_artifact
 
@@ -24,6 +25,27 @@ pyramiding false
 when elapsed >= 1m:
     buy yes 1 contracts limit 60c
 """
+
+
+class BrokerObservationTests(TestCase):
+    def test_latest_attempt_renders_locally_and_older_runs_cannot_overwrite_it(self):
+        now = timezone.now()
+        snapshot = {
+            "positions": [{"symbol": "KXBTC15M-TEST", "quantity": "2"}],
+            "open_orders": [],
+        }
+        self.assertEqual(save_observation("prod", now, "needs_review", snapshot, {}), 1)
+        self.assertEqual(
+            save_observation("prod", now - timedelta(seconds=1), "failed", {}, {}), 0
+        )
+        response = self.client.get("/broker-reconciliation/")
+        self.assertContains(response, "KXBTC15M-TEST")
+        self.assertContains(response, "Needs review")
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(
+            self.client.get("/broker-reconciliation/", REMOTE_ADDR="10.0.0.1").status_code, 403
+        )
+        self.assertEqual(BrokerObservation.objects.count(), 1)
 
 
 @override_settings(STRATEGY_ALLOW_SQLITE=True)

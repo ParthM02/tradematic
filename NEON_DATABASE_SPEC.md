@@ -1,10 +1,10 @@
 # Tradematic Neon database specification — draft v1
 
-> Implementation status: The initial single-runner workflow stores strategy versions, accepts separate activation or pause requests, and records a polling runner's validation acknowledgement. Its current Django table names and columns are narrower than the design below. Paper and live execution, the order/fill ledger, account reconciliation, lease, and live risk state are not implemented; do not use the current runner for trading.
+> Implementation status: Strategy assignment and paper execution are in use. The first live worker, account lease, order ledger, and settlement credits are implemented in migration 0006 and the recorder. Per-execution fills and further production acceptance tests are pending.
 
 ## Purpose and scope
 
-Specify the durable data and transactions needed to save prediction-market strategy versions, activate one on a Raspberry Pi, record its trading activity, and recover safely after a restart. This is a design, not a database migration or a claim that Neon, Webull order placement, or the Pi runner is implemented.
+Specify the durable data and transactions needed to save prediction-market strategy versions, activate one on a Raspberry Pi, record its trading activity, and recover safely after a restart. The proposed schema below describes the broader design. The implemented live subset and operational limits are listed at the end.
 
 The existing strategy compiler produces a bounded JSON artifact containing the source, typed rules, schema and language versions, and SHA-256 hash. The artifact is data interpreted by installed code, not executable Python. The compiler currently limits source to 16 KB. Store the complete artifact in PostgreSQL `jsonb` in v1; a separate object store is unnecessary for these small documents. Neon does offer a separate S3-compatible object storage product if larger artifacts become useful later ([Neon: Building Neon Object Storage](https://neon.com/blog/building-neon-object-storage)). This spec makes no assumption about its quota or price.
 
@@ -118,6 +118,19 @@ Use Postgres transactions for the multi-row invariants above. Choose pooled or d
 4. Decide how and by whom a reconciliation discrepancy is reviewed and cleared; identify what evidence is sufficient to resume.
 5. Decide the backup/retention policy, operational alerts, and what amount of paper-trading evidence is required before enabling live mode.
 
+## Read-only Webull reconciliation
+
+Apply the Django migrations before storing observations. Run the reconciler as a separate process alongside the recorder:
+
+```sh
+uv run --frozen --only-group recorder --only-group paper \
+  python -m backend.recorder.reconcile_webull --interval 900
+```
+
+Use `--check-only` for a one-shot broker read without saving to Neon. The reconciler uses the existing Webull environment and credentials. It selects a unique event-contract account when Webull identifies one, or accepts the exact account ID through `WEBULL_RECONCILE_ACCOUNT_ID`. Keep that setting out of source control. The SDK may require Webull app approval at startup.
+
+The local dashboard links to the latest observation per environment. A failed or truncated section stays unavailable. Order history covers seven days and reports cumulative filled quantities, while individual US execution records remain unverified. Observations remain in **Needs review** and do not authorize order submission.
+
 ## Read-only Webull probe results
 
 On 2026-11-29, the read-only probe in `backend/recorder/probe_webull.py` checked the linked US accounts using the project's existing `.env`. No orders were submitted or modified. It reports only counts, HTTP status, and an allowlist of field names; it does not print account IDs, balances, symbols, order IDs, or response values.
@@ -126,3 +139,35 @@ On 2026-11-29, the read-only probe in `backend/recorder/probe_webull.py` checked
 - No event-contract positions or open event orders were observed during this run. Position results from another account exposed `position_id`, quantity, symbol, cost price, last price, and unrealized P&L; event-position shape and cost-basis behavior remain unverified.
 - The SDK's `list_order_executions` request returned HTTP 404 for these US accounts. Its installed method documents Hong Kong support only. This does not prove no US fill-history endpoint exists; individual execution IDs and complete partial-fill reconstruction remain open questions. Do not treat aggregate filled quantity as a complete fill ledger.
 - Only one returned history page per account was observed, and this probe did not submit an order or test a network failure. Client-ID uniqueness, broker idempotency, delayed/missing responses, history coverage, retention, pagination under load, and reconciliation completeness remain unverified. Webull states that [open-order and history lists may lag](https://developer.webull.com/apis/docs/reference/order-query/) and recommends querying order detail for the latest status; this must be accounted for during reconciliation.
+
+## Implemented live runner
+
+The assignment mode defaults to paper for existing rows. A live request names an exact
+version and is available from the Dashboard after the Pi starts with
+`--strategy-runner`. The Dashboard switch changes the requested mode while keeping
+the strategy version. The live
+worker uses a PostgreSQL lease with a 45-second expiry and checks the assignment
+generation and lease again when it commits a new order intent. The recorder continues
+to own the market-data connection. See the [Pi commands](backend/recorder/readme.md#live-strategy-on-the-pi).
+
+Migration 0006 adds the live runner and risk row, the live order table keyed by client
+order ID, and the cash settlement table keyed by Webull activity ID. Exact order detail
+supplies cumulative filled quantity and price. Open orders and positions are checked
+against that state before further submissions. The instrument endpoint also returned
+the previous BTC contract's final NO result, and `EC_SETTLEMENT` returned its USD
+payout. The live worker stores those cash activity entries as account-level credits,
+including credits from manual trades. The event-executions endpoint returned 404.
+
+Market orders use Webull's best-available-price mode with fill-or-kill. Limit orders
+request GTC and leave expiry to the broker. New orders use Webull buying power and
+reserve up to ten cents per contract beyond the limit price or maximum contract
+price when testing exposure. Live daily loss uses Webull net liquidation when returned,
+and buying power plus position market value otherwise. The fallback can understate
+equity while an open order reserves buying power. The limit latches through a same-day
+restart. A gap in same-day risk observations can also latch a scripted daily limit.
+There are no automated cancels or closes.
+
+One manually submitted market order and its cash settlement were verified over live
+Webull HTTP. Automated order submission is tested against a fake broker, including a
+lost response followed by exact-ID reconciliation. Real partial fills, automated GTC
+orders, fee attribution, and production restart and lease races still need verification.

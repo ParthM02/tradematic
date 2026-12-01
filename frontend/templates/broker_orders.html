@@ -1,0 +1,8 @@
+{% if orders %}
+<div class="portfolio-table-wrap"><table class="paper-history portfolio-table">
+  <thead><tr><th scope="col">Symbol</th><th scope="col">Outcome</th><th scope="col">Status</th><th scope="col">Filled / ordered</th><th scope="col">Fill price</th></tr></thead>
+  <tbody>{% for row in orders %}
+    <tr><td>{{ row.symbol|default_if_none:"—" }}</td><td>{{ row.event_outcome|default_if_none:"—" }}</td><td>{{ row.status|default_if_none:"—" }}</td><td>{{ row.filled_quantity|default_if_none:"—" }} / {{ row.total_quantity|default_if_none:"—" }}</td><td>{{ row.filled_price|default_if_none:"—" }}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% else %}<p class="muted">No orders returned.</p>{% endif %}

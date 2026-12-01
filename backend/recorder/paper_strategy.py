@@ -189,6 +189,13 @@ class PaperEngine:
                 value += mark * order["quantity"]
         return value
 
+    def available_cash(self):
+        reserved = sum(
+            (Decimal(o["reserved"]) for o in self.state["orders"] if o["status"] == "pending"),
+            Decimal(0),
+        )
+        return Decimal(self.state["cash"]) - reserved
+
     def check_day(self, now):
         day = int(now // 86400)
         if self.state["day"] != day:
@@ -394,10 +401,11 @@ class PaperEngine:
                 return
         self.check_day(now)
         orders = [o for o in self.state["orders"] if o["ticker"] == ticker]
+        submissions = sum(not o.get("position_only", False) for o in orders)
         pending = [o for o in orders if o["status"] == "pending"]
         if (
             self.state["daily_halted"]
-            or len(orders) >= strategy.get("risk", {}).get("max_orders_per_contract", 1000000000)
+            or submissions >= strategy.get("risk", {}).get("max_orders_per_contract", 1000000000)
             or (pending and not strategy["pyramiding"])
         ):
             self.entry_counts["risk_or_order_limit"] += 1
@@ -414,24 +422,14 @@ class PaperEngine:
             **spot[1],
             **book,
             "orders.open": len(pending),
-            "orders.submitted": len(orders),
+            "orders.submitted": submissions,
             "portfolio.equity": float(self.equity()),
-            "portfolio.cash": float(
-                Decimal(self.state["cash"])
-                - sum(
-                    (
-                        Decimal(o["reserved"])
-                        for o in self.state["orders"]
-                        if o["status"] == "pending"
-                    ),
-                    Decimal(0),
-                )
-            ),
+            "portfolio.cash": float(self.available_cash()),
         }
         for side in ("yes", "no"):
             qty = sum(o["quantity"] for o in positions[side])
             cost = sum((Decimal(o["cost"]) for o in positions[side]), Decimal(0))
-            snap[f"position.{side}_qty"] = qty
+            snap[f"position.{side}_qty"] = float(qty) if isinstance(qty, Decimal) else qty
             snap[f"position.{side}_avg"] = float(cost / qty) if qty else None
             snap[f"position.{side}_pnl"] = float(Decimal(str(book[side + ".bid"])) * qty - cost)
         actions = evaluate_validated(

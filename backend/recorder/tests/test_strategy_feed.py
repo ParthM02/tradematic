@@ -42,6 +42,22 @@ def test_unrelated_records_do_not_consume_strategy_queue():
     assert not lost.is_set()
 
 
+def test_paper_and_live_share_records_without_sharing_queue_loss():
+    paper, live = queue.Queue(maxsize=1), queue.Queue(maxsize=2)
+    paper_lost, live_lost = threading.Event(), threading.Event()
+    recorder = Recorder()
+    writer = StrategyWriter(
+        recorder, StrategyFeed(paper, paper_lost), StrategyFeed(live, live_lost, "live")
+    )
+    writer.write("coinbase", "coinbase", "ticker", {}, 1)
+    writer.write("webull", "webull", "event-quote", {}, 2)
+    assert paper.get_nowait() == live.get_nowait()
+    assert live.get_nowait()[0] == "webull"
+    assert len(recorder.records) == 2
+    assert paper_lost.is_set()
+    assert not live_lost.is_set()
+
+
 def test_paper_errors_report_known_causes_without_exposing_unknown_details():
     assert processing_error(ValueError("Out-of-order feed update; paper execution paused.")) == (
         "Out-of-order feed update; paper execution paused."

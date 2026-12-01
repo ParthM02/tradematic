@@ -1,6 +1,6 @@
 # Tradematic strategy scripting — draft v1
 
-> Implementation status: The language, portable strategy file, prediction-market easy-builder translation, and tick-based portfolio replay are implemented. Initial Neon version storage, separate activation requests, and a Pi polling/validation acknowledgement are implemented; live tick evaluation, paper or live trading, order ledger, and reconciliation are not. See [Writing Tradematic strategy scripts](frontend/STRATEGY_SCRIPTING.md) for the implemented language and replay assumptions. The [Neon database specification](NEON_DATABASE_SPEC.md) supersedes the original restart and deployment design below.
+> Implementation status: The language, portable strategy file, prediction-market easy-builder translation, tick-based replay, and Neon strategy library are implemented. The Pi recorder supports paper execution and a Dashboard switch for live execution of the requested version. See [Writing Tradematic strategy scripts](frontend/STRATEGY_SCRIPTING.md) for language and replay assumptions, and the [Neon database specification](NEON_DATABASE_SPEC.md#implemented-live-runner) for the live ledger, reconciliation, and verification limits.
 
 ## Goal and scope
 

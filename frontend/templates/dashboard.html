@@ -84,6 +84,7 @@
         <div>
           <div class="eyebrow">INFRASTRUCTURE</div>
           <h2>System status</h2>
+          <a href="{% url 'broker_reconciliation' %}">Webull reconciliation</a>
         </div>
         <button class="quiet-button" id="refresh-runner" type="button" title="Fetch the latest report from Neon; this does not trigger a Pi poll">Refresh</button>
       </div>
@@ -96,6 +97,13 @@
       <div class="status-row">
         <span>Requested strategy</span><b id="requested-state">Checking…</b>
       </div>
+      <div class="status-row live-toggle-row">
+        <span id="dashboard-live-label">Live trading</span>
+        <button class="quiet-button" id="dashboard-live-toggle" type="button" role="switch"
+                aria-labelledby="dashboard-live-label" aria-describedby="dashboard-live-feedback"
+                aria-checked="false" disabled>Off</button>
+      </div>
+      <p id="dashboard-live-feedback" class="muted" role="status"></p>
       <div class="status-row">
         <span id="pause-strategy-feedback" role="status"></span>
         <button class="quiet-button" id="pause-dashboard-strategy" type="button" disabled>Pause strategy</button>
@@ -121,7 +129,11 @@
 <script>
 const pauseStrategyButton = document.getElementById('pause-dashboard-strategy');
 const pauseStrategyFeedback = document.getElementById('pause-strategy-feedback');
+const liveToggle = document.getElementById('dashboard-live-toggle');
+const liveFeedback = document.getElementById('dashboard-live-feedback');
 let pauseRequestInFlight = false;
+let liveRequestInFlight = false;
+let requestedStrategy = null;
 
 function renderPaperPortfolio(paper) {
   const portfolio = paper?.portfolio;
@@ -163,39 +175,54 @@ function renderPaperPortfolio(paper) {
 async function refreshRunnerStatus() {
   const database = document.getElementById('database-state');
   const button = document.getElementById('refresh-runner');
-  if (button.disabled || pauseRequestInFlight) return;
+  if (button.disabled || pauseRequestInFlight || liveRequestInFlight) return;
   pauseStrategyButton.disabled = true;
+  liveToggle.disabled = true;
   button.disabled = true;
   button.textContent = 'Refreshing…';
   try {
     const response = await fetch('/api/runner/status/', {cache: 'no-store'});
     if (!response.ok) throw new Error();
     const data = await response.json();
+    requestedStrategy = data.requested;
+    const liveMode = data.requested?.mode === 'live';
+    const worker = liveMode ? data.live : data.reported;
+    const liveRequested = Boolean(data.requested?.enabled && liveMode);
+    const liveAvailable = data.live?.armed && (!data.live.version_id || data.live.version_id === data.requested?.version_id);
+    liveToggle.setAttribute('aria-checked', String(liveRequested));
+    liveToggle.textContent = liveRequested ? 'On' : 'Off';
+    liveToggle.disabled = !data.requested?.enabled || (!liveRequested && !liveAvailable);
+    liveFeedback.textContent = !data.requested?.enabled ? 'Enable a strategy in Saved Strategies first.'
+      : liveRequested ? (worker?.state === 'active' && worker.generation === data.requested.generation
+        ? 'The Pi confirmed live trading.' : 'Live requested · awaiting Pi confirmation.')
+      : liveAvailable ? 'Paper trading requested.' : 'The Pi live worker is unavailable.';
     database.textContent = data.database === 'postgresql' ? 'Postgres connected' : 'Local database';
-    document.getElementById('pi-state').textContent = data.reported?.state || 'Not connected';
-    document.getElementById('requested-state').textContent = data.requested?.enabled ? `${data.requested.name} · v${data.requested.version}` : 'Paused';
-    const sameGeneration = data.requested && data.reported && data.requested.generation === data.reported.generation;
+    document.getElementById('pi-state').textContent = worker?.state || 'Not connected';
+    document.getElementById('requested-state').textContent = data.requested?.enabled ? `${data.requested.name} · v${data.requested.version} · ${data.requested.mode}` : 'Paused';
+    const sameGeneration = data.requested && worker && data.requested.generation === worker.generation;
     const matched = sameGeneration && (data.requested.enabled
-      ? data.reported.state === 'loaded' && data.requested.name === data.reported.name && data.requested.version === data.reported.version
-      : data.reported.state === 'paused');
+      ? worker.state === (liveMode ? 'active' : 'loaded') && (liveMode || worker.version_id === data.requested.version_id)
+      : worker.state === 'paused');
     if (data.requested?.enabled === false) {
       pauseStrategyFeedback.textContent = matched ? 'Pause confirmed by Pi' : 'Pause requested · awaiting Pi confirmation';
     } else {
       pauseStrategyFeedback.textContent = '';
     }
-    document.getElementById('connection-badge').textContent = matched && data.requested.enabled ? 'STRATEGY LOADED' : 'AWAITING CONNECTION';
-    document.getElementById('device-metric').textContent = data.reported?.state || '—';
-    document.getElementById('poll-metric').textContent = data.reported?.last_poll ? new Date(data.reported.last_poll).toISOString().slice(11, 19) : '—';
-    document.getElementById('runner-detail').textContent = sameGeneration && data.reported.state === 'error' ? 'Paper strategy paused' : data.paper?.daily_halted ? 'Paper daily-loss limit reached' : matched ? 'Request last confirmed by Pi' : data.reported?.state === 'unknown' ? 'Pi status is stale or unavailable' : 'Awaiting Pi confirmation';
+    document.getElementById('connection-badge').textContent = matched && data.requested.enabled ? (liveMode ? 'LIVE STRATEGY ACTIVE' : 'STRATEGY LOADED') : 'AWAITING CONNECTION';
+    document.getElementById('device-metric').textContent = worker?.state || '—';
+    document.getElementById('poll-metric').textContent = worker?.last_poll ? new Date(worker.last_poll).toISOString().slice(11, 19) : '—';
+    document.getElementById('runner-detail').textContent = liveMode ? 'Live runner status' : sameGeneration && worker.state === 'error' ? 'Paper strategy paused' : data.paper?.daily_halted ? 'Paper daily-loss limit reached' : matched ? 'Request last confirmed by Pi' : worker?.state === 'unknown' ? 'Pi status is stale or unavailable' : 'Awaiting Pi confirmation';
     if (data.paper && !data.paper.error) {
       document.getElementById('paper-pnl').textContent = `$${Number(data.paper.realized_pnl).toFixed(2)}`;
       document.getElementById('paper-fills').textContent = String(data.paper.fills);
       document.getElementById('paper-open-contracts').textContent = data.paper.open_contracts ?? '—';
     }
     renderPaperPortfolio(data.paper);
-    document.getElementById('runner-message').textContent = data.reported?.last_poll ? `Last successful poll: ${data.reported.last_poll}. ${data.reported.reason || ''}` : 'No successful Pi poll recorded. Trading is not implemented.';
+    document.getElementById('runner-message').textContent = liveMode ? worker?.reason || worker?.state || 'Live runner unavailable.' : worker?.last_poll ? `Last successful poll: ${worker.last_poll}. ${worker.reason || ''}` : 'No successful Pi poll recorded.';
     pauseStrategyButton.disabled = !data.requested?.enabled;
   } catch {
+    requestedStrategy = null;
+    liveFeedback.textContent = 'Could not load trading mode.';
     renderPaperPortfolio({error: 'Could not load the paper portfolio.'});
     database.textContent = 'Unavailable';
     document.getElementById('pi-state').textContent = 'Unknown';
@@ -209,11 +236,45 @@ async function refreshRunnerStatus() {
     button.textContent = 'Refresh';
   }
 }
+liveToggle.addEventListener('click', async () => {
+  if (liveToggle.disabled || !requestedStrategy?.enabled) return;
+  const request = requestedStrategy;
+  const useLive = request.mode !== 'live';
+  if (useLive && !window.confirm(`Allow real Webull orders for ${request.name} v${request.version}?`)) return;
+  liveRequestInFlight = true;
+  liveToggle.disabled = true;
+  pauseStrategyButton.disabled = true;
+  liveFeedback.textContent = 'Updating trading mode…';
+  let errorMessage = '';
+  try {
+    const token = document.getElementById('paper-history-confirmation').elements.namedItem('csrfmiddlewaretoken').value;
+    const response = await fetch('/api/strategy/assignment/', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': token},
+      body: JSON.stringify({
+        enabled: true, version_id: request.version_id, expected_generation: request.generation,
+        mode: useLive ? 'live' : 'paper',
+      }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Could not update trading mode.');
+    }
+  } catch (error) {
+    errorMessage = error.message;
+  } finally {
+    liveRequestInFlight = false;
+  }
+  await refreshRunnerStatus();
+  if (errorMessage) liveFeedback.textContent = errorMessage;
+});
 pauseStrategyButton.addEventListener('click', async () => {
   if (pauseStrategyButton.disabled || pauseRequestInFlight) return;
   pauseRequestInFlight = true;
   pauseStrategyButton.disabled = true;
+  liveToggle.disabled = true;
   pauseStrategyFeedback.textContent = 'Requesting pause…';
+  let errorMessage = '';
   try {
     const form = document.getElementById('paper-history-confirmation');
     const token = form.elements.namedItem('csrfmiddlewaretoken').value;
@@ -227,14 +288,13 @@ pauseStrategyButton.addEventListener('click', async () => {
       throw new Error(data.error || 'Could not request a pause.');
     }
   } catch (error) {
-    pauseStrategyFeedback.textContent = error.message;
-    pauseStrategyButton.disabled = false;
-    return;
+    errorMessage = error.message;
   } finally {
     pauseRequestInFlight = false;
   }
   pauseStrategyFeedback.textContent = 'Pause requested · awaiting Pi confirmation';
   await refreshRunnerStatus();
+  if (errorMessage) pauseStrategyFeedback.textContent = errorMessage;
 });
 document.getElementById('refresh-runner').addEventListener('click', refreshRunnerStatus);
 refreshRunnerStatus();

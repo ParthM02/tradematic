@@ -68,7 +68,7 @@ def poll_unchanged(generation, version_id, results):
         current_generation = assignment.generation if assignment else 0
         current_version = (
             str(assignment.requested_version_id)
-            if assignment and assignment.enabled and assignment.requested_version_id
+            if assignment and assignment.enabled and assignment.mode == "paper" and assignment.requested_version_id
             else None
         )
         if current_generation != generation or current_version != version_id:
@@ -272,9 +272,8 @@ def _run(events, lost, stop, interval, capital):
                 with transaction.atomic():
                     assignment = Assignment.objects.select_for_update().filter(pk=1).first()
                     generation = assignment.generation if assignment else 0
-                    version = (
-                        assignment.requested_version if assignment and assignment.enabled else None
-                    )
+                    paper_requested = assignment and assignment.enabled and assignment.mode == "paper"
+                    version = assignment.requested_version if paper_requested else None
                     artifact, status, reason = None, "paused", "No strategy requested."
                     if lost.is_set():
                         status, reason = (
@@ -282,7 +281,7 @@ def _run(events, lost, stop, interval, capital):
                             failure_reason,
                         )
                         version = None
-                    elif assignment and assignment.enabled:
+                    elif paper_requested:
                         try:
                             if version is None:
                                 raise ValueError("Missing strategy version.")

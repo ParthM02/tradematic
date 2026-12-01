@@ -1,0 +1,250 @@
+import json
+import queue
+import threading
+from datetime import timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from backend.recorder.live_broker import order_observation, order_payload
+from backend.recorder.live_store import LiveStore
+from backend.recorder.live_worker import LiveEngine, coordinate
+from backend.recorder.reconcile_webull import SnapshotError
+from frontend.models import Assignment, LiveOrder, LiveRunner, LiveSettlement
+from frontend.strategy_language import compile_strategy
+
+SOURCE = """strategy "Live workflow"
+market prediction
+assets BTC
+contract_duration 15m
+pyramiding false
+max_orders_per_contract 1
+max_exposure 2usd
+when elapsed >= 1m:
+    buy yes 1 contracts limit 60c
+"""
+TICKER = "KXBTC15M-TEST"
+ACTION = {"side": "yes", "order_type": "limit", "limit_price": 0.6, "quantity": 1}
+
+
+@override_settings(STRATEGY_ALLOW_SQLITE=True)
+class LiveWorkflowTests(TestCase):
+    def setUp(self):
+        response = self.client.post(
+            "/api/strategy/versions/",
+            data=json.dumps({"source": SOURCE}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        from uuid import UUID
+
+        self.version = UUID(response.json()["id"])
+        self.store = LiveStore(self.version)
+        self.store.bind("event-account")
+        self.now = timezone.now()
+        self.signal = (
+            TICKER,
+            (self.now + timedelta(minutes=2)).timestamp(),
+            ACTION,
+            self.now.timestamp(),
+        )
+
+    def request(self, *, enabled=True, mode="paper", **extra):
+        return self.client.post(
+            "/api/strategy/assignment/",
+            data=json.dumps(
+                {"version_id": str(self.version), "enabled": enabled, "mode": mode, **extra}
+            ),
+            content_type="application/json",
+        )
+
+    def intent(self, generation, artifact, fresh=lambda _: True):
+        return self.store.intent(generation, self.signal, artifact, Decimal(100), Decimal(0), fresh)
+
+    def test_activation_is_explicit_and_intents_are_fenced(self):
+        self.assertEqual(self.request(mode="live").status_code, 409)
+        self.store.heartbeat()
+        self.assertEqual(self.request().status_code, 200)
+        self.assertEqual(self.store.assignment(), (None, None))
+        self.assertEqual(self.request(mode="live").status_code, 200)
+        generation, artifact = self.store.assignment()
+        self.assertIsNone(self.intent(generation, artifact, lambda _: False))
+        order = self.intent(generation, artifact)
+        self.assertEqual(order_payload(order)["time_in_force"], "GTC")
+        self.assertIsNone(self.intent(generation, artifact))
+        self.assertEqual(LiveOrder.objects.get().status, "submitting")
+
+        self.assertEqual(self.request(enabled=False).status_code, 200)
+        with self.assertRaisesMessage(SnapshotError, "live_assignment_changed"):
+            self.intent(generation, artifact)
+
+        contender = LiveStore(self.version)
+        contender.bind("event-account")
+        with self.assertRaisesMessage(SnapshotError, "another_live_runner_holds_lease"):
+            contender.heartbeat()
+        self.store.release()
+        contender.heartbeat()
+        with self.assertRaisesMessage(SnapshotError, "live_lease_lost"):
+            self.store.report("active")
+
+    def test_dashboard_switch_uses_current_version_and_fences_the_previous_mode(self):
+        self.assertContains(self.client.get("/"), 'id="dashboard-live-toggle"')
+        store = LiveStore(None)
+        store.bind("event-account")
+        store.heartbeat()
+        paper = self.request().json()
+        live = self.request(mode="live", expected_generation=paper["generation"])
+        self.assertEqual(live.status_code, 200)
+        generation, artifact = store.assignment()
+        self.assertEqual(generation, live.json()["generation"])
+        order = store.intent(
+            generation, self.signal, artifact, Decimal(100), Decimal(0), lambda _: True
+        )
+        self.assertEqual(order.version_id, self.version)
+        self.assertEqual(self.request(expected_generation=paper["generation"]).status_code, 409)
+        self.assertEqual(self.request(expected_generation=generation).status_code, 200)
+        self.assertEqual(store.assignment(), (None, None))
+        self.assertEqual(Assignment.objects.get().requested_version_id, self.version)
+        with self.assertRaisesMessage(SnapshotError, "live_assignment_changed"):
+            store.intent(
+                generation, self.signal, artifact, Decimal(100), Decimal(0), lambda _: True
+            )
+        self.assertEqual(LiveOrder.objects.count(), 1)
+
+    def test_cumulative_fill_and_cash_activity_reconcile_once(self):
+        self.store.heartbeat()
+        self.request(mode="live")
+        generation, artifact = self.store.assignment()
+        order = self.intent(generation, artifact)
+        row = {
+            "order_id": "broker-order",
+            "symbol": TICKER,
+            "event_outcome": "yes",
+            "total_quantity": "1",
+            "filled_quantity": "0.5",
+            "filled_price": "0.55",
+            "status": "PARTIALLY_FILLED",
+        }
+        partial = order_observation(row, order)
+        activity = ("stable-activity", TICKER, Decimal(2), self.now)
+        self.store.record_broker_state({order.client_id: partial}, [activity])
+        self.store.record_broker_state({order.client_id: partial}, [activity])
+        order.refresh_from_db()
+        self.assertEqual(order.filled_quantity, Decimal("0.5"))
+        self.assertEqual(LiveSettlement.objects.count(), 1)
+        status = self.client.get("/api/runner/status/").json()
+        self.assertEqual(status["requested"]["mode"], "live")
+        self.assertTrue(status["live"]["armed"])
+        self.assertContains(self.client.get("/broker-reconciliation/"), TICKER)
+        with self.assertRaisesMessage(SnapshotError, "inconsistent_cumulative_fill"):
+            order_observation({**row, "filled_quantity": "0.4"}, order)
+
+        balances = {"buying_power": "3.00"}
+        opens = [{"client_order_id": order.client_id}]
+        with self.assertRaisesMessage(SnapshotError, "positions_conflict_with_cumulative_fills"):
+            self.store.projection(opens, [], balances, self.now)
+        positions = [
+            {
+                "ticker": TICKER,
+                "side": "yes",
+                "status": "filled",
+                "quantity": Decimal("0.5"),
+                "cost": Decimal("0.275"),
+            }
+        ]
+        projected, funds, exposure = self.store.projection(opens, positions, balances, self.now)
+        self.assertEqual(projected[1]["status"], "pending")
+        self.assertEqual(exposure, Decimal("0.625"))
+        self.assertEqual(funds, Decimal(3))
+
+    def test_daily_loss_latch_survives_lease_transfer(self):
+        self.store.heartbeat()
+        self.assertFalse(self.store.mark_risk(Decimal(20), 1))
+        self.assertTrue(self.store.mark_risk(Decimal(19), 1))
+        self.store.release()
+        recovered = LiveStore(self.version)
+        recovered.bind("event-account")
+        recovered.heartbeat()
+        self.assertTrue(recovered.mark_risk(Decimal(21), 1))
+        self.assertTrue(LiveRunner.objects.get().daily_halted)
+        self.assertFalse(Assignment.objects.filter(enabled=True).exists())
+
+    def test_market_payload_and_live_signal_handoff(self):
+        payload = order_payload(
+            SimpleNamespace(
+                client_id="id",
+                ticker=TICKER,
+                quantity=2,
+                side="no",
+                limit_price=None,
+            )
+        )
+        self.assertEqual(payload["event_trade_mode"], "TRADE_IN_CONTRACT")
+        self.assertEqual(payload["time_in_force"], "FOK")
+
+        pending = queue.Queue(maxsize=1)
+        inhibited = threading.Event()
+        engine = LiveEngine(pending, inhibited)
+        engine.load_projection(1, compile_strategy(SOURCE), [], Decimal(5), Decimal(5), set())
+        engine.place(TICKER, {"close": 100, "quote_at": 98}, ACTION, 99)
+        engine.place(TICKER, {"close": 100, "quote_at": 99}, ACTION, 99)
+        self.assertEqual(pending.get_nowait(), (TICKER, 100, ACTION, 98))
+        self.assertTrue(pending.empty())
+        self.assertEqual(engine.state["orders"], [])
+
+    def test_coordinator_reconciles_an_uncertain_send_without_resubmitting(self):
+        self.store.heartbeat()
+        self.request(mode="live")
+        self.store.release()
+        pending = queue.Queue()
+        pending.put(self.signal)
+        stop, lost, feed_ready = threading.Event(), threading.Event(), threading.Event()
+        feed_ready.set()
+        submitted = []
+
+        def submit(order):
+            submitted.append(order.client_id)
+            self.assertEqual(LiveOrder.objects.get(pk=order.pk).status, "submitting")
+            return {"error": "request_failed"}
+
+        def order_detail(order):
+            self.assertEqual(order.client_id, submitted[0])
+            stop.set()
+            return "FILLED", "broker-id", Decimal(1), Decimal("0.55")
+
+        broker = SimpleNamespace(
+            account="event-account",
+            open_orders=list,
+            balances=lambda: {"buying_power": "25", "market_value": "0", "net_liquidation": None},
+            positions=lambda: (
+                [
+                    {
+                        "ticker": TICKER,
+                        "side": "yes",
+                        "status": "filled",
+                        "quantity": Decimal(1),
+                        "cost": Decimal("0.55"),
+                        "position_only": True,
+                    }
+                ]
+                if submitted
+                else []
+            ),
+            settlements=lambda _: [],
+            submit=submit,
+            order=order_detail,
+        )
+        with patch("backend.recorder.live_broker.WebullBroker", return_value=broker):
+            # Force a bounded exit even if a regression stops the fake order from being observed.
+            timer = threading.Timer(1, stop.set)
+            timer.start()
+            try:
+                coordinate(pending, queue.Queue(), stop, lost, feed_ready, 900, str(self.version))
+            finally:
+                timer.cancel()
+        self.assertEqual(len(submitted), 1)
+        order = LiveOrder.objects.get()
+        self.assertEqual((order.status, order.filled_quantity), ("FILLED", Decimal(1)))

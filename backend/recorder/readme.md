@@ -18,6 +18,33 @@ uv run --group recorder python -m pytest -q backend/recorder/tests
 On first start, Webull may require approving the API token in the Webull app (its 2FA).
 The SDK waits for approval, then caches the token in `backend/data/recorder/.webull_token/`.
 
+## Live strategy on the Pi
+
+Apply the Django migrations once against the shared Neon database. Restart the
+current recorder in the same tmux session with both trading workers enabled:
+
+```sh
+uv run --frozen --only-group recorder --only-group paper \
+  python -m django migrate --settings frontend.settings
+uv run --frozen --only-group recorder --only-group paper \
+  python -m backend.recorder --strategy-runner
+```
+
+The recorder keeps recording with a single Webull quote stream. Enable the
+desired version in **Saved Strategies**, then turn on **Live trading** in the
+Dashboard and confirm. Switching it off requests paper trading for the same
+version. The worker checks activation every 900 seconds by default. For a demonstration, pass
+`--strategy-poll-seconds 30`. **Request pause** blocks new submissions through the
+Neon assignment check. Open orders and positions remain at Webull.
+
+The **Webull reconciliation** page displays the live lease status, recent
+strategy orders, cumulative fills and broker settlement credits. Live order
+history is separate from the paper reset. Unknown submissions are checked by
+client order ID and never automatically resent. An external open order or missing
+broker data pauses new orders until the account can be reconciled. A dropped
+quote feed that latches `feed_lost` requires a worker restart. Use HTTP-only
+probes on the Mac while the Pi owns the Webull event-contract quote session.
+
 ## Sources
 
 | Source | Transport | Auth | Content |

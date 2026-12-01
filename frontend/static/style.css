@@ -39,3 +39,8 @@
 .portfolio-table td:nth-child(2){min-width:0}
 @media(max-width:1000px){.portfolio-breakdown{grid-template-columns:1fr}}
 @media(max-width:520px){.portfolio-balances{grid-template-columns:1fr;gap:8px}}
+
+.live-toggle-row { align-items: center; }
+#dashboard-live-toggle { min-width: 65px; border-radius: 999px; }
+#dashboard-live-toggle[aria-checked="true"] { background: #243219; border-color: #4e6736; color: var(--green); }
+#dashboard-live-feedback { font-size: 13px; }

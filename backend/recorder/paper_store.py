@@ -91,6 +91,7 @@ class PaperStore:
                 if (
                     not assignment
                     or not assignment.enabled
+                    or assignment.mode != "paper"
                     or assignment.generation != generation
                     or str(assignment.requested_version_id) != str(version_id)
                 ):
@@ -135,7 +136,7 @@ class PaperStore:
             version_id = None
         statement = """
             WITH locked_assignment AS (
-                SELECT enabled, generation, requested_version_id
+                SELECT enabled, generation, requested_version_id, mode
                 FROM tradematic_assignment WHERE id = 1 AND %s = 'order' FOR UPDATE
             ), updated_account AS (
                 UPDATE tradematic_paper_account
@@ -143,7 +144,7 @@ class PaperStore:
                 WHERE id = 1 AND revision = %s AND (
                     %s <> 'order' OR EXISTS (
                         SELECT 1 FROM locked_assignment
-                        WHERE enabled AND generation = %s AND requested_version_id = %s::uuid
+                        WHERE enabled AND mode = 'paper' AND generation = %s AND requested_version_id = %s::uuid
                     )
                 )
                 RETURNING revision
@@ -156,7 +157,7 @@ class PaperStore:
             SELECT (SELECT revision FROM updated_account),
                    (%s <> 'order' OR EXISTS (
                        SELECT 1 FROM locked_assignment
-                       WHERE enabled AND generation = %s AND requested_version_id = %s::uuid
+                       WHERE enabled AND mode = 'paper' AND generation = %s AND requested_version_id = %s::uuid
                    )), (SELECT count(*) FROM inserted_event)
         """
         updated_at = timezone.now()

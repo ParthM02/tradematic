@@ -24,9 +24,10 @@ def poll_once():
     with transaction.atomic():
         assignment = Assignment.objects.select_for_update().filter(pk=1).first()
         generation = assignment.generation if assignment else 0
-        version = assignment.requested_version if assignment and assignment.enabled else None
+        paper_requested = assignment and assignment.enabled and assignment.mode == "paper"
+        version = assignment.requested_version if paper_requested else None
         state, reason, artifact = "paused", "No strategy requested.", None
-        if assignment and assignment.enabled:
+        if paper_requested:
             try:
                 if version is None:
                     raise ValueError("Missing strategy version.")

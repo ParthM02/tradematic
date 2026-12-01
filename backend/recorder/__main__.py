@@ -105,13 +105,10 @@ async def discovery_loop(cfg, universe, writer, webull, tracker, stop):
             for m in new_records:
                 writer.write("markets", "kalshi", "market", m)
                 tracker.track(m)
-            if hasattr(writer, "feed"):
+            if getattr(writer, "feeds", ()):
                 for markets in by_series.values():
                     for market in markets:
-                        try:
-                            writer.feed.publish("markets", "kalshi", "market", market)
-                        except Exception:  # noqa: BLE001 - strategy handoff cannot interrupt discovery.
-                            writer.feed.lost.set()
+                        writer.publish("markets", "kalshi", "market", market)
             if added or removed:
                 writer.write("health", "recorder", "universe",
                              {"added": added, "removed": removed, "size": len(universe.markets)})
@@ -231,10 +228,10 @@ async def health_loop(cfg, writer, universe, webull, tracker, maint, stop):
              "dropped": writer.dropped, "universe": len(universe.markets),
              "pending_settlements": len(tracker.pending), "webull": webull.health(),
              "maintenance": reasons}
-        if hasattr(writer, "feed"):
-            if not writer.feed.process.is_alive():
-                writer.feed.lost.set()
-            h["paper"] = {"dropped": writer.feed.dropped, "lost": writer.feed.lost.is_set()}
+        for feed in getattr(writer, "feeds", ()):
+            if not feed.process.is_alive():
+                feed.lost.set()
+            h[feed.mode] = {"dropped": feed.dropped, "lost": feed.lost.is_set()}
         writer.write("health", "recorder", "health", h)
         for k, v in delta.items():
             since_log[k] = since_log.get(k, 0) + v
@@ -246,6 +243,8 @@ async def health_loop(cfg, writer, universe, webull, tracker, maint, stop):
             continue
         if not webull.dead.is_set() and stalled(h["webull"], cfg.stall_seconds, silence_from, time.time_ns()):
             writer.write("health", "recorder", "stalled", {"stall_seconds": cfg.stall_seconds})
+            if getattr(writer, "feeds", ()):
+                writer.publish("webull", "recorder", "stalled", {})
             webull.kill(f"sent nothing for {cfg.stall_seconds}s")
             silence_from = time.time_ns()  # the restarted connection gets a fresh clock
 
@@ -257,24 +256,42 @@ async def _sleep(stop, seconds):
         pass
 
 
-async def main_async(cfg, use_webull, seconds, env_file=None, paper_strategy=False, paper_interval=900, paper_capital="10000"):
+async def main_async(cfg, use_webull, seconds, env_file=None, paper_strategy=False, paper_interval=900, paper_capital="10000", live_strategy=None, strategy_runner=False):
     """Runs until Ctrl-C / SIGTERM (or --seconds). Webull failures are handled in-process."""
     writer = RecordWriter(cfg.data_dir, level=cfg.zstd_level).start()
-    paper_process = paper_stop = paper_events = None
-    if paper_strategy:
-        from .paper_worker import run as run_paper
+    workers = []
+    if paper_strategy or live_strategy or strategy_runner:
         from .strategy_feed import StrategyFeed, StrategyWriter
 
+        modes = []
+        if paper_strategy or strategy_runner:
+            from .paper_worker import run as run_paper
+
+            modes.append(("paper", run_paper, paper_capital))
+        if live_strategy or strategy_runner:
+            from .live_worker import run as run_live
+
+            modes.append(("live", run_live, str(live_strategy) if live_strategy else None))
+
         context = multiprocessing.get_context("spawn")
-        paper_events = context.Queue(maxsize=10000)
-        paper_lost = context.Event()
-        paper_stop = context.Event()
-        paper_process = context.Process(target=run_paper, args=(paper_events, paper_lost, paper_stop, paper_interval, paper_capital, cfg.data_dir / ".paper-strategy.lock"), name="paper-strategy", daemon=True)
-        paper_process.start()
-        feed = StrategyFeed(paper_events, paper_lost)
-        feed.process = paper_process
-        writer = StrategyWriter(writer, feed)
-        log.info("paper strategy worker started; it cannot place live orders")
+        feeds = []
+        for mode, target, parameter in modes:
+            events = context.Queue(maxsize=10000)
+            lost, worker_stop = context.Event(), context.Event()
+            process = context.Process(
+                target=target,
+                args=(events, lost, worker_stop, paper_interval, parameter,
+                      cfg.data_dir / f".{mode}-strategy.lock"),
+                name=f"{mode}-strategy",
+                daemon=True,
+            )
+            process.start()
+            feed = StrategyFeed(events, lost, mode)
+            feed.process = process
+            feeds.append(feed)
+            workers.append((process, worker_stop, events))
+            log.info("%s strategy worker started", mode)
+        writer = StrategyWriter(writer, *feeds)
     writer.write("health", "recorder", "start", cfg.public_summary())
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -303,29 +320,30 @@ async def main_async(cfg, use_webull, seconds, env_file=None, paper_strategy=Fal
     if seconds:
         loop.call_later(seconds, stop.set)
     await stop.wait()
+    for _, worker_stop, _ in workers:
+        worker_stop.set()
     log.info("stopping recorder; disconnecting feeds")
     try:
         await asyncio.wait_for(background_call(webull.stop), timeout=5)
     except TimeoutError:
         log.warning("Webull disconnect did not finish within 5 seconds; continuing shutdown")
-    if hasattr(writer, "feed"):
-        writer.feed.stop()
+    for feed in getattr(writer, "feeds", ()):
+        feed.stop()
     for task in tasks:
         if task is not upload_task:
             task.cancel()
     await asyncio.gather(*(task for task in tasks if task is not upload_task), return_exceptions=True)
-    if paper_process is not None:
-        paper_stop.set()
-        await background_call(paper_process.join, 5)
-        if paper_process.is_alive():
-            paper_process.terminate()
-            await background_call(paper_process.join, 2)
-        if paper_process.is_alive():
-            log.warning("paper worker did not stop after termination; killing it")
-            paper_process.kill()
-            await background_call(paper_process.join, 2)
-        paper_events.cancel_join_thread()
-        paper_events.close()
+    for process, _, events in workers:
+        await background_call(process.join, 5)
+        if process.is_alive():
+            process.terminate()
+            await background_call(process.join, 2)
+        if process.is_alive():
+            log.warning("strategy worker did not stop after termination; killing it")
+            process.kill()
+            await background_call(process.join, 2)
+        events.cancel_join_thread()
+        events.close()
     if upload_task is not None:
         try:
             await asyncio.wait_for(asyncio.shield(upload_task), timeout=17)
@@ -353,12 +371,19 @@ def main():
     p.add_argument("--env-file", default=str(REPO_ROOT / ".env"))
     p.add_argument("--no-webull", action="store_true", help="skip Webull (no keys needed)")
     p.add_argument("--seconds", type=float, default=0, help="stop after N seconds (0 = run until Ctrl-C)")
-    p.add_argument("--paper-strategy", action="store_true", help="enable the separate paper strategy worker")
-    p.add_argument("--paper-poll-seconds", type=int, default=900, help="Neon assignment poll interval (default 900 seconds)")
+    from uuid import UUID
+
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--paper-strategy", action="store_true", help="enable the separate paper strategy worker")
+    mode.add_argument("--strategy-runner", action="store_true", help="enable Dashboard-controlled paper and live execution")
+    mode.add_argument("--live-strategy", type=UUID, metavar="VERSION_UUID", help="permit real orders for this saved version when Neon requests it")
+    p.add_argument("--strategy-poll-seconds", "--paper-poll-seconds", dest="paper_poll_seconds", type=int, default=900, help="Neon assignment poll interval (default 900 seconds)")
     p.add_argument("--paper-capital", default="10000", help="initial paper equity in USD (used only for a new ledger)")
     args = p.parse_args()
     if args.paper_poll_seconds < 1:
-        p.error("--paper-poll-seconds must be positive")
+        p.error("--strategy-poll-seconds must be positive")
+    if (args.live_strategy or args.strategy_runner) and args.no_webull:
+        p.error("Live execution requires the recorder's Webull stream")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     # The Webull SDK logs whole failed requests (headers include the app key). The recorder
     # logs a one-line summary of every failure itself, so keep the SDK's own logger silent.
@@ -373,7 +398,7 @@ def main():
                 "use --no-webull to record Coinbase only")
     log.info("config %s -> %s", cfg.public_summary(), cfg.data_dir)
     started = time.time()
-    asyncio.run(main_async(cfg, use_webull, args.seconds, args.env_file, args.paper_strategy, args.paper_poll_seconds, args.paper_capital))
+    asyncio.run(main_async(cfg, use_webull, args.seconds, args.env_file, args.paper_strategy, args.paper_poll_seconds, args.paper_capital, args.live_strategy, args.strategy_runner))
     log.info("ran %.0fs", time.time() - started)
 
 

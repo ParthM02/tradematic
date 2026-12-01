@@ -12,7 +12,7 @@ def relevant(stream, src, kind):
             stream == "webull"
             and (
                 (src == "webull" and kind in {"event-quote", "notice"})
-                or (src == "recorder" and kind in {"connected", "disconnected", "stalled"})
+                or (src == "recorder" and kind in {"connected", "disconnected", "stalled", "fatal"})
             )
         )
         or (stream == "markets" and kind == "market")
@@ -23,9 +23,10 @@ def relevant(stream, src, kind):
 class StrategyFeed:
     """Publish bounded messages without waiting; any lost input latches a pause."""
 
-    def __init__(self, output, lost):
+    def __init__(self, output, lost, mode="paper"):
         self.output = output
         self.lost = lost
+        self.mode = mode
         self.dropped = 0
         self._lock = threading.Lock()
         self._accepting = True
@@ -52,15 +53,21 @@ class StrategyFeed:
 class StrategyWriter:
     """Keep the existing writer first and forward selected records independently."""
 
-    def __init__(self, writer, feed):
-        self.writer, self.feed = writer, feed
+    def __init__(self, writer, *feeds):
+        self.writer, self.feeds = writer, feeds
 
     def write(self, stream, src, kind, data, recv_ns=None):
         self.writer.write(stream, src, kind, data, recv_ns)
-        try:
-            self.feed.publish(stream, src, kind, data, recv_ns)
-        except Exception:  # noqa: BLE001 - a failed strategy handoff must not stop the recorder.
-            self.feed.lost.set()
+        self.publish(stream, src, kind, data, recv_ns)
+
+    def publish(self, stream, src, kind, data, recv_ns=None):
+        if recv_ns is None:
+            recv_ns = time.time_ns()
+        for feed in self.feeds:
+            try:
+                feed.publish(stream, src, kind, data, recv_ns)
+            except Exception:  # noqa: BLE001 - a failed handoff must not stop other consumers.
+                feed.lost.set()
 
     def __getattr__(self, name):
         return getattr(self.writer, name)

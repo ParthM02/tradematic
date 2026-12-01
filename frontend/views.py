@@ -11,9 +11,11 @@ import markdown
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Max
-from django.http import HttpResponse, JsonResponse
+from django.db.models import Max, Q
+from django.db.models.functions import Now
+from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from backend.recorder.paper_strategy import initial_state
@@ -21,6 +23,10 @@ from frontend import easy_strategy, engine, script_replay, strategy_language
 from frontend import market_viewer as viewer
 from frontend.models import (
     Assignment,
+    BrokerObservation,
+    LiveOrder,
+    LiveRunner,
+    LiveSettlement,
     PaperAccount,
     PaperEvent,
     RunnerStatus,
@@ -158,6 +164,12 @@ def request_assignment(request):
         payload = json.loads(request.body)
         if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
             raise TypeError("Invalid assignment.")
+        mode = payload.get("mode", "paper")
+        if mode not in ("paper", "live"):
+            raise ValueError("Invalid execution mode.")
+        expected = payload.get("expected_generation")
+        if "expected_generation" in payload and (type(expected) is not int or expected < 0):
+            raise ValueError("Invalid assignment generation.")
         version = None
         if payload["enabled"]:
             version = SavedStrategyVersion.objects.get(
@@ -167,9 +179,22 @@ def request_assignment(request):
         with transaction.atomic():
             Assignment.objects.get_or_create(pk=1)
             assignment = Assignment.objects.select_for_update().get(pk=1)
+            if expected is not None and (
+                assignment.generation != expected
+                or not assignment.enabled
+                or version is None
+                or assignment.requested_version_id != version.pk
+            ):
+                return JsonResponse({"error": "The requested strategy changed. Refresh the Dashboard."}, status=409)
+            if version and mode == "live" and not LiveRunner.objects.select_for_update().filter(
+                pk=1, owner__isnull=False, lease_until__gt=Now()
+            ).filter(Q(version__isnull=True) | Q(version=version)).exists():
+                return JsonResponse({"error": "The Pi is unavailable for live trading with this version."}, status=409)
             assignment.generation += 1
             assignment.requested_version = version
             assignment.enabled = payload["enabled"]
+            if version:
+                assignment.mode = mode
             assignment.save()
         return JsonResponse({"generation": assignment.generation, "enabled": assignment.enabled})
     except (ValueError, TypeError, ValidationError, SavedStrategyVersion.DoesNotExist):
@@ -201,6 +226,8 @@ def runner_status(request):
         except (TypeError, ValueError, KeyError, InvalidOperation):
             summary = {"error": "Paper ledger needs review."}
     now = datetime.now(UTC)
+    live = LiveRunner.objects.filter(pk=1).first()
+    live_fresh = bool(live and live.lease_until and live.lease_until > now)
     fresh = bool(
         status
         and status.last_successful_poll_at
@@ -210,8 +237,17 @@ def runner_status(request):
         {
             "database": connection.vendor,
             "paper": summary,
+            "live": {
+                "state": live.status if live_fresh or live.status == "stopped" else "unknown",
+                "reason": live.reason if live_fresh else "",
+                "generation": live.generation,
+                "version_id": str(live.version_id) if live.version_id else None,
+                "last_poll": live.last_poll_at.isoformat() if live.last_poll_at else None,
+                "armed": live_fresh,
+            } if live else None,
             "requested": {
                 "enabled": assignment.enabled,
+                "mode": assignment.mode,
                 "generation": assignment.generation,
                 "version_id": str(assignment.requested_version_id) if assignment.requested_version_id else None,
                 "name": assignment.requested_version.strategy.name
@@ -355,6 +391,27 @@ def clear_paper_history(request):
             account.save(update_fields=["state", "revision", "updated_at"])
         PaperEvent.objects.all().delete()
     return JsonResponse({"cleared_orders": cleared_orders})
+
+
+@require_http_methods(["GET"])
+@never_cache
+def broker_reconciliation(request):
+    if not local_request(request):
+        return HttpResponseForbidden("Broker observations are available only locally.")
+    try:
+        observations = list(BrokerObservation.objects.exclude(observed_at=None).order_by("environment"))
+        live = LiveRunner.objects.filter(pk=1).first()
+        orders = list(LiveOrder.objects.order_by("-submitted_at")[:25])
+        settlements = list(LiveSettlement.objects.order_by("-occurred_at")[:25])
+    except DatabaseError:
+        return render(request, "broker_reconciliation.html", {"database_unavailable": True}, status=503)
+    return render(request, "broker_reconciliation.html", {
+        "observations": observations,
+        "live": live,
+        "live_fresh": bool(live and live.lease_until and live.lease_until > datetime.now(UTC)),
+        "orders": orders,
+        "settlements": settlements,
+    })
 
 
 def replay(request):

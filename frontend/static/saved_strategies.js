@@ -17,9 +17,15 @@
   function render() {
     rows.replaceChildren();
     const requested = status?.requested;
-    current.textContent = requested?.enabled ? `${requested.name} · v${requested.version} requested` : 'No strategy requested';
+    current.textContent = requested?.enabled ? `${requested.name} · v${requested.version} · ${requested.mode} requested` : 'No strategy requested';
     const actual = status?.reported;
-    if (!actual || actual.state === 'unknown') reported.textContent = 'Pi status is stale or unavailable.';
+    const live = status?.live;
+    if (requested?.enabled && requested.mode === 'live') {
+      reported.textContent = live?.state === 'active' && live.generation === requested.generation
+        ? 'Pi confirmed live trading for this version.'
+        : `Live worker ${live?.state || 'unavailable'}${live?.reason ? ' · ' + live.reason : ''}.`;
+    }
+    else if (!actual || actual.state === 'unknown') reported.textContent = 'Pi status is stale or unavailable.';
     else if (actual.state === 'error') reported.textContent = `Paper worker error: ${actual.reason || 'Review runner status.'}`;
     else if (requested && actual.generation === requested.generation && actual.state === 'loaded' && actual.version_id === requested.version_id) reported.textContent = 'Pi confirmed this version for paper trading.';
     else if ((!requested || !requested.enabled) && actual.state === 'paused' && (!requested || actual.generation === requested.generation)) reported.textContent = 'Pi confirmed the paused state.';
@@ -35,10 +41,12 @@
       details.append(title, meta);
       const actions = document.createElement('div'); actions.className = 'saved-actions';
       const edit = document.createElement('a'); edit.className = 'quiet-button'; edit.textContent = 'View / edit script'; edit.href = `/playground/?version=${encodeURIComponent(version.id)}`;
-      const enable = document.createElement('button'); enable.className = 'quiet-button'; enable.type = 'button'; enable.textContent = requested?.enabled && requested.version_id === version.id ? 'Requested' : 'Enable';
-      enable.disabled = busy || Boolean(requested?.enabled && requested.version_id === version.id);
+      const paperRequested = requested?.enabled && requested.version_id === version.id && requested.mode === 'paper';
+      const enable = document.createElement('button'); enable.className = 'quiet-button'; enable.type = 'button'; enable.textContent = paperRequested ? 'Paper requested' : 'Enable paper';
+      enable.disabled = busy || paperRequested;
       enable.addEventListener('click', () => assign(true, version.id));
-      actions.append(edit, enable); row.append(details, actions); rows.append(row);
+      actions.append(edit, enable);
+      row.append(details, actions); rows.append(row);
     }
     message.textContent = versions.length ? `${versions.length} version${versions.length === 1 ? '' : 's'} shown.` : 'No saved strategies yet. Create one in the strategy lab.';
     more.hidden = next === null; more.disabled = busy;
