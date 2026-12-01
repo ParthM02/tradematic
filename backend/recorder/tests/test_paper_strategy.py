@@ -93,6 +93,9 @@ def test_paper_signal_fills_only_on_later_quote_and_settles():
     assert engine.state["cash"] == "98.98"
     send(engine, "webull", "event-quote", book(), start + 4)
     assert len(engine.state["orders"]) == 1
+    assert engine.entry_counts["signal"] == 1
+    assert engine.entry_counts["order_saved"] == 1
+    assert engine.entry_counts["risk_or_order_limit"] >= 1
     send(
         engine,
         "settlements",

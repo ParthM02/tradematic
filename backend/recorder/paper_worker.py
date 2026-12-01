@@ -94,6 +94,7 @@ def maintain_paused_ledger(engine, now, settlement=None):
 def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
     from backend.recorder.paper_lock import runner_lock
 
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     # The parent coordinates shutdown; terminal Ctrl-C targets the whole process group.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
@@ -125,6 +126,7 @@ def _run(events, lost, stop, interval, capital):
     store = PaperStore(capital)
     engine = None
     next_poll = 0.0
+    next_entry_report = time.monotonic() + 60
     loss_reported = False
     offline_at = None
     ledger_error = None
@@ -181,6 +183,17 @@ def _run(events, lost, stop, interval, capital):
         target=recover_settlements, name="paper-settlement-recovery", daemon=True
     ).start()
     while not stop.is_set():
+        if time.monotonic() >= next_entry_report:
+            next_entry_report = time.monotonic() + 60
+            if engine and engine.artifact:
+                log.info(
+                    "Paper entry checks: active=%s feed_lost=%s %s",
+                    engine.allowed,
+                    lost.is_set(),
+                    dict(engine.entry_counts),
+                )
+            if engine:
+                engine.entry_counts.clear()
         if poll_in_flight:
             if not poll_timed_out and time.monotonic() - poll_started > 10:
                 engine.pause()

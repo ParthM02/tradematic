@@ -3,7 +3,7 @@
 import copy
 import math
 import uuid
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime
 from decimal import Decimal
 
@@ -142,6 +142,7 @@ class PaperEngine:
         self.history = {}
         self.last_time = 0
         self.history_window = 0
+        self.entry_counts = Counter()
 
     def set_strategy(self, artifact, version_id, generation):
         self.artifact, self.version_id, self.generation = artifact, version_id, generation
@@ -240,6 +241,7 @@ class PaperEngine:
                 or strike is None
                 or strike <= 0
             ):
+                self.entry_counts["invalid_market_metadata"] += 1
                 return
             asset = next((a for a in ("BTC", "ETH", "SOL") if ticker.startswith(f"KX{a}")), None)
             if asset is None:
@@ -279,11 +281,13 @@ class PaperEngine:
             ticker = data.get("basic", {}).get("symbol") if isinstance(data, dict) else None
             market = self.markets.get(ticker)
             if not market:
+                self.entry_counts["quote_without_market"] += 1
                 return
             if now >= market["close"]:
                 return
             book = quote(data)
             if book is None:
+                self.entry_counts["invalid_book"] += 1
                 market.pop("quote", None)
                 return
             book["yes.spread"] = book["yes.ask"] - book["yes.bid"]
@@ -344,19 +348,20 @@ class PaperEngine:
             or market["close"] - market["open"] != duration
             or not market["open"] <= now < market["close"]
         ):
+            self.entry_counts["market_outside_strategy_scope"] += 1
             return
         book, spot = market.get("quote"), self.spot.get(market["asset"])
-        if (
-            not book
-            or not spot
-            or not 0 <= now - market["quote_at"] <= 2
-            or not 0 <= now - spot[0] <= 10
-        ):
+        if not book or not 0 <= now - market["quote_at"] <= 2:
+            self.entry_counts["missing_or_stale_book"] += 1
+            return
+        if not spot or not 0 <= now - spot[0] <= 10:
+            self.entry_counts["missing_or_stale_spot"] += 1
             return
         for order in self.state["orders"]:
             if order["status"] == "filled":
                 held = self.markets.get(order["ticker"], {})
                 if not held.get("quote") or not 0 <= now - held.get("quote_at", 0) <= 2:
+                    self.entry_counts["stale_position_mark"] += 1
                     return  # Exposure and equity cannot be established from a stale mark.
         if duration == 3600:
             siblings = sorted(
@@ -379,6 +384,7 @@ class PaperEngine:
             or len(orders) >= strategy.get("risk", {}).get("max_orders_per_contract", 1000000000)
             or (pending and not strategy["pyramiding"])
         ):
+            self.entry_counts["risk_or_order_limit"] += 1
             return
         positions = {
             side: [o for o in orders if o["status"] == "filled" and o["side"] == side]
@@ -412,9 +418,13 @@ class PaperEngine:
             snap[f"position.{side}_qty"] = qty
             snap[f"position.{side}_avg"] = float(cost / qty) if qty else None
             snap[f"position.{side}_pnl"] = float(Decimal(str(book[side + ".bid"])) * qty - cost)
-        for action in evaluate_validated(
+        actions = evaluate_validated(
             self.artifact, snap, self.history[ticker], outstanding=bool(pending)
-        ):
+        )
+        if not actions:
+            self.entry_counts["no_signal"] += 1
+        for action in actions:
+            self.entry_counts["signal"] += 1
             self.place(ticker, market, action, now)
 
     def place(self, ticker, market, action, now):
@@ -438,6 +448,7 @@ class PaperEngine:
         ) - existing_reserved or exposure + reserved > Decimal(
             str(risk.get("max_exposure", "Infinity"))
         ):
+            self.entry_counts["cash_or_exposure_limit"] += 1
             return
         order = {
             "id": str(uuid.uuid4()),
@@ -457,6 +468,7 @@ class PaperEngine:
         new = copy.deepcopy(self.state)
         new["orders"].append(order)
         self.commit(new, "order", now, order)
+        self.entry_counts["order_saved"] += 1
 
     def fill_orders(self, ticker, now):
         market = self.markets[ticker]
