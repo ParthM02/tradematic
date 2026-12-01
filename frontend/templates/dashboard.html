@@ -8,7 +8,7 @@
     </div>
     <div class="badge"><i></i> <span id="connection-badge">AWAITING CONNECTION</span></div>
   </div>
-  <div class="metrics dashboard-metrics">
+  <div class="metrics dashboard-metrics" id="dashboard-metrics">
     <div class="metric">
       <label>DEVICE STATUS</label><strong id="device-metric">—</strong
       ><small>Based on the latest Pi poll</small>
@@ -24,7 +24,11 @@
       <label>OPEN CONTRACTS</label><strong id="paper-open-contracts">—</strong><small>Filled, awaiting settlement</small>
     </div>
     <div class="metric" data-trading-mode="live" hidden>
-      <label>SETTLEMENT CREDITS</label><strong id="live-settlement-credits">—</strong><small>Webull account payouts</small>
+      <label>REALIZED LIVE P&amp;L</label><strong id="live-realized-pnl">—</strong><small>Settled strategy fills before fees</small>
+    </div>
+    <div class="metric" data-trading-mode="live" hidden>
+      <label>REALIZED LIVE P&amp;L AFTER FEES</label><strong id="live-net-realized-pnl">—</strong>
+      <small id="live-net-pnl-detail">Webull commission and fees included</small>
     </div>
     <div class="metric" data-trading-mode="live" hidden>
       <label>LIVE CONTRACTS FILLED</label><strong id="live-filled-contracts">—</strong><small>Cumulative strategy fills</small>
@@ -92,7 +96,7 @@
       <p id="live-orders-empty" class="paper-history-note">No live strategy orders to show.</p>
       <div id="live-orders-table" class="portfolio-table-wrap" hidden>
         <table class="paper-history portfolio-table">
-          <thead><tr><th scope="col">Submitted UTC</th><th scope="col">Contract / strategy</th><th scope="col">Side</th><th scope="col">Status</th><th scope="col">Filled</th><th scope="col">Fill price</th><th scope="col">Result</th><th scope="col">Gross payout</th></tr></thead>
+          <thead><tr><th scope="col">Submitted UTC</th><th scope="col">Contract / strategy</th><th scope="col">Side</th><th scope="col">Status</th><th scope="col">Filled</th><th scope="col">Fill price</th><th scope="col">Result</th><th scope="col">P&amp;L before fees</th></tr></thead>
           <tbody id="live-orders"></tbody>
         </table>
       </div>
@@ -186,7 +190,13 @@ function renderTable(id, entries, values) {
 
 function renderLiveActivity(activity) {
   const utc = timestamp => new Date(timestamp).toISOString().slice(0, 19).replace('T', ' ');
-  document.getElementById('live-settlement-credits').textContent = usd.format(activity.settlement_credits);
+  document.getElementById('live-realized-pnl').textContent = usd.format(activity.realized_pnl);
+  document.getElementById('live-net-realized-pnl').textContent =
+    activity.net_realized_pnl == null ? '—' : usd.format(activity.net_realized_pnl);
+  const missing = activity.missing_fee_orders;
+  document.getElementById('live-net-pnl-detail').textContent = missing
+    ? `Waiting for Webull fees on ${missing} settled order${missing === 1 ? '' : 's'}`
+    : 'Webull commission and fees included';
   document.getElementById('live-filled-contracts').textContent = contracts.format(activity.filled_contracts);
   document.getElementById('live-working-orders').textContent = contracts.format(activity.working_orders);
   renderTable('live-orders', activity.orders, order => [
@@ -195,7 +205,7 @@ function renderLiveActivity(activity) {
     `${contracts.format(order.filled_quantity)} / ${order.quantity}`,
     order.filled_price === null ? '—' : `${contracts.format(Number(order.filled_price) * 100)}¢`,
     order.settlement_outcome?.toUpperCase() || '—',
-    order.settled_at ? usd.format(order.side === order.settlement_outcome ? order.filled_quantity : 0) : '—'
+    order.realized_pnl != null ? usd.format(order.realized_pnl) : '—'
   ]);
   renderTable('live-settlements', activity.settlements, entry => [
     utc(entry.occurred_at), entry.ticker, usd.format(entry.amount)
@@ -273,6 +283,7 @@ async function refreshRunnerStatus() {
       renderPaperPortfolio(paper);
     }
     const mode = liveMode ? 'live' : 'paper';
+    document.getElementById('dashboard-metrics').dataset.mode = mode;
     for (const section of document.querySelectorAll('[data-trading-mode]')) {
       section.hidden = section.dataset.tradingMode !== mode;
     }

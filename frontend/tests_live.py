@@ -9,7 +9,7 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from backend.recorder.live_broker import order_observation, order_payload
+from backend.recorder.live_broker import collected_fees, order_observation, order_payload
 from backend.recorder.live_store import LiveStore
 from backend.recorder.live_worker import LiveEngine, coordinate
 from backend.recorder.reconcile_webull import SnapshotError, refresh_requested_observation
@@ -131,9 +131,12 @@ class LiveWorkflowTests(TestCase):
         self.assertIsNone(data["paper"])
         self.assertEqual(Decimal(activity["filled_contracts"]), Decimal("0.25"))
         self.assertEqual(activity["working_orders"], 1)
-        self.assertEqual(Decimal(activity["settlement_credits"]), Decimal(2))
+        self.assertEqual(Decimal(activity["realized_pnl"]), 0)
+        self.assertEqual(Decimal(activity["net_realized_pnl"]), 0)
+        self.assertIsNone(activity["orders"][0]["realized_pnl"])
         self.assertEqual(activity["orders"][0]["strategy_name"], "Live workflow")
         self.assertEqual(activity["settlements"][0]["ticker"], TICKER)
+        self.assertEqual(Decimal(activity["settlements"][0]["amount"]), Decimal(2))
         self.request()
         self.assertNotIn("live_activity", self.client.get("/api/runner/status/?dashboard=1").json())
 
@@ -149,7 +152,11 @@ class LiveWorkflowTests(TestCase):
         snapshot = {"open_orders": []}
         with patch(
             "backend.recorder.reconcile_webull.collect",
-            return_value=("needs_review", snapshot, {"fills": "individual_us_executions_unverified"}),
+            return_value=(
+                "needs_review",
+                snapshot,
+                {"fills": "individual_us_executions_unverified"},
+            ),
         ) as collect:
             refresh_requested_observation(broker)
             refresh_requested_observation(broker)
@@ -229,6 +236,54 @@ class LiveWorkflowTests(TestCase):
         activity = self.client.get("/api/runner/status/?dashboard=1").json()["live_activity"]
         self.assertEqual(activity["orders"][0]["settlement_outcome"], "no")
         self.assertTrue(activity["orders"][0]["settled_at"])
+        self.assertEqual(Decimal(activity["realized_pnl"]), Decimal("-0.55"))
+
+        winner = LiveOrder.objects.create(
+            client_id="winning-order",
+            version_id=self.version,
+            generation=generation,
+            ticker=TICKER,
+            side="no",
+            quantity=1,
+            filled_quantity=Decimal("0.5"),
+            filled_price=Decimal("0.60"),
+            status="CANCELLED",
+            expires_at=order.expires_at,
+            settlement_outcome="no",
+            settled_at=settled,
+        )
+        activity = self.client.get("/api/runner/status/?dashboard=1").json()["live_activity"]
+        winner_row = next(row for row in activity["orders"] if row["status"] == winner.status)
+        self.assertEqual(Decimal(winner_row["realized_pnl"]), Decimal("0.20"))
+        self.assertEqual(Decimal(activity["realized_pnl"]), Decimal("-0.35"))
+        self.assertIsNone(activity["net_realized_pnl"])
+        self.assertEqual(activity["missing_fee_orders"], 2)
+
+        fees = collected_fees(
+            {
+                "commission": {"actual_commission": "0.01", "receivable_commission": "0.02"},
+                "fees": [
+                    {"type": "EXCHANGE_FEE", "actual_value": "0.01", "receivable_value": "0.03"}
+                ],
+            }
+        )
+        self.assertEqual(fees, Decimal("0.02"))
+        candidate = self.store.order_needing_fees(settled)
+        self.store.record_fees(candidate, fees)
+        next_order = self.store.order_needing_fees(settled)
+        self.assertNotEqual(candidate.pk, next_order.pk)
+        self.store.record_fees(next_order, fees)
+        activity = self.client.get("/api/runner/status/?dashboard=1").json()["live_activity"]
+        self.assertEqual(activity["missing_fee_orders"], 0)
+        self.assertEqual(Decimal(activity["net_realized_pnl"]), Decimal("-0.39"))
+        self.assertIsNone(self.store.order_needing_fees(settled))
+
+    def test_incomplete_fee_breakdown_does_not_count_as_zero(self):
+        with self.assertRaises(SnapshotError):
+            collected_fees({"commission": {"actual_commission": "0.00"}})
+        self.assertEqual(
+            collected_fees({"commission": {"actual_commission": "0.00"}, "fees": []}), 0
+        )
 
     def test_daily_loss_latch_survives_lease_transfer(self):
         self.store.heartbeat()

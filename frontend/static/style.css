@@ -19,11 +19,12 @@
 .paper-history-note{color:#9ba99e;font-size:13px;line-height:1.5;margin:0 0 16px}.paper-history-scroll{overflow-x:auto;margin-top:16px}.paper-history{width:100%;border-collapse:collapse;min-width:780px;text-align:left;font-size:13px}.paper-history th{font-size:10px;letter-spacing:.11em;color:#7f8b83;padding:12px 12px 12px 0;white-space:nowrap}.paper-history td{border-top:1px solid var(--line);padding:15px 12px 15px 0;vertical-align:top;color:#dce5dc}.paper-history td:nth-child(2){min-width:180px;overflow-wrap:anywhere}.paper-history td small{display:block;color:#858e89;margin-top:5px;font-size:11px;line-height:1.4}.paper-history-more{margin-top:18px}
 /* Dashboard summary cards */
 .dashboard-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+.dashboard-metrics[data-mode="live"]{grid-template-columns:repeat(6,minmax(0,1fr))}
 @media(max-width:1050px){
-  .dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dashboard-metrics,.dashboard-metrics[data-mode="live"]{grid-template-columns:repeat(2,minmax(0,1fr))}
   .dashboard-metrics .metric:nth-child(even of :not([hidden])){border-right:0}
   .dashboard-metrics .metric:not(:last-child){border-bottom:1px solid var(--line)}
-  .dashboard-metrics .metric:last-child{grid-column:1/-1}
+  .dashboard-metrics .metric:last-child:nth-child(odd of :not([hidden])){grid-column:1/-1}
 }
 
 .paper-portfolio{margin-bottom:20px;min-width:0}

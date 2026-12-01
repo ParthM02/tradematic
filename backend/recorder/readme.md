@@ -46,6 +46,9 @@ credits. The worker backfills results for previously filled live orders after
 migration 0007. A losing fill shows a zero gross payout. After migration 0008,
 the Dashboard's **Refresh** also asks the Pi for a read-only Webull account
 snapshot. The reconciliation page has its own **Refresh Webull** button.
+After migration 0009 the worker retrieves actual Webull commission and exchange
+fees for settled strategy fills. The Dashboard shows after-fees P&L once the
+broker charges are available for those orders.
 Live order
 history is separate from the paper reset. Unknown submissions are checked by
 client order ID and never automatically resent. An external open order or missing

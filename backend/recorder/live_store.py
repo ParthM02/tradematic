@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import F, Q
 from django.db.models.functions import Now
 
 from frontend.models import Assignment, LiveOrder, LiveRunner, LiveSettlement
@@ -112,6 +113,32 @@ class LiveStore:
             .values_list("ticker", flat=True)
             .distinct()[:48]
         )
+
+    def order_needing_fees(self, now):
+        return (
+            LiveOrder.objects.filter(
+                settled_at__isnull=False,
+                filled_quantity__gt=0,
+                filled_price__isnull=False,
+                broker_fees__isnull=True,
+                status__in=TERMINAL,
+            )
+            .filter(
+                Q(fees_checked_at__isnull=True) | Q(fees_checked_at__lte=now - timedelta(minutes=5))
+            )
+            .order_by(F("fees_checked_at").asc(nulls_first=True), "-submitted_at")
+            .first()
+        )
+
+    @transaction.atomic
+    def record_fees(self, order, fees):
+        row = self._locked(require_owner=True)
+        LiveOrder.objects.filter(
+            pk=order.pk,
+            broker_fees__isnull=True,
+            filled_quantity=order.filled_quantity,
+            filled_price=order.filled_price,
+        ).update(broker_fees=fees, fees_checked_at=row.db_now)
 
     @transaction.atomic
     def record_market_results(self, results):

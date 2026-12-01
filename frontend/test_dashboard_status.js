@@ -9,7 +9,7 @@ async function render(data, fetchStatus = async () => ({ok:true, json:async () =
   const elements = {};
   function element() {
     return {
-      children: [], textContent:'', disabled:false,
+      children: [], dataset:{}, textContent:'', disabled:false,
       addEventListener(name, fn) {this[name] = fn;},
       setAttribute() {},
       append(value) {this.children.push(value);},
@@ -48,6 +48,21 @@ test('portfolio displays available cash, position cost and realized strategy res
   assert.deepEqual(nodes['portfolio-positions'].children[0].children.map(cell => cell.textContent),
     ['BTC', 'YES', 2, '51.00¢', '$1.02']);
   assert.equal(nodes['portfolio-strategies'].children[0].children[3].textContent, '-$0.70');
+});
+
+test('live Dashboard displays strategy P&L and lists cash credits separately', async () => {
+  const nodes = await render({requested:{mode:'live'}, live_activity:{
+    realized_pnl:'-0.45', net_realized_pnl:'-0.53', missing_fee_orders:0, filled_contracts:4, working_orders:0,
+    orders:[{submitted_at:'2026-12-01T03:55:06Z', ticker:'ETH', strategy_name:'Test',
+      strategy_version:2, side:'no', status:'FILLED', filled_quantity:1, quantity:1,
+      filled_price:'0.77', settled_at:'2026-12-01T04:00:05Z', settlement_outcome:'yes',
+      realized_pnl:'-0.77'}],
+    settlements:[{occurred_at:'2026-12-01T04:15:06Z', ticker:'BTC', amount:'4.00'}],
+  }});
+  assert.equal(nodes['live-realized-pnl'].textContent, '-$0.45');
+  assert.equal(nodes['live-net-realized-pnl'].textContent, '-$0.53');
+  assert.equal(nodes['live-orders'].children[0].children[7].textContent, '-$0.77');
+  assert.equal(nodes['live-settlements'].children[0].children[2].textContent, '$4.00');
 });
 
 test('dashboard pause posts the request and waits for the Pi to confirm its generation', async () => {

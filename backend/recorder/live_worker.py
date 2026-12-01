@@ -157,6 +157,7 @@ def coordinate(pending, reports, stop, lost, feed_ready, interval, pinned_versio
     broker = None
     generation, artifact = None, None
     next_poll = next_refresh = next_settlement = 0.0
+    next_fee_check = 0.0
     last_reason = None
     current = None
     projection = None
@@ -212,6 +213,18 @@ def coordinate(pending, reports, stop, lost, feed_ready, interval, pinned_versio
                             except SnapshotError as exc:
                                 log.warning("Live market results will be retried (%s)", exc)
                         next_settlement = time.monotonic() + 60
+                    if len(observed) <= 1 and time.monotonic() >= next_fee_check:
+                        order = store.order_needing_fees(now)
+                        if order:
+                            try:
+                                fees = broker.order_fees(order)
+                            except SnapshotError as exc:
+                                log.info(
+                                    "Live order fees pending for %s (%s)", order.client_id, exc
+                                )
+                                fees = None
+                            store.record_fees(order, fees)
+                        next_fee_check = time.monotonic() + REFRESH
                     if artifact:
                         balances = broker.balances()
                         positions = broker.positions()

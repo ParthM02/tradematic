@@ -11,7 +11,7 @@ import markdown
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Case, Count, DecimalField, F, Max, Q, Sum, When
 from django.db.models.functions import Now
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
@@ -282,18 +282,43 @@ def runner_status(request):
 
 
 def live_dashboard_activity():
-    orders = LiveOrder.objects.all()
+    payout = Case(
+        When(side=F("settlement_outcome"), then=F("filled_quantity")),
+        default=Decimal(0),
+        output_field=DecimalField(),
+    )
+    orders = LiveOrder.objects.annotate(
+        order_realized_pnl=Case(
+            When(
+                settled_at__isnull=False,
+                settlement_outcome__in=("yes", "no"),
+                filled_quantity__gt=0,
+                filled_price__isnull=False,
+                then=payout - F("filled_price") * F("filled_quantity"),
+            ),
+            output_field=DecimalField(),
+        )
+    )
     settlements = LiveSettlement.objects.all()
+    settled_fills = Q(order_realized_pnl__isnull=False)
+    totals = orders.aggregate(
+        realized_pnl=Sum("order_realized_pnl", default=0),
+        fees=Sum("broker_fees", filter=settled_fills, default=0),
+        missing_fee_orders=Count("pk", filter=settled_fills & Q(broker_fees__isnull=True)),
+        filled_contracts=Sum("filled_quantity", default=0),
+        working_orders=Count("pk", filter=Q(status__in=WORKING, settled_at__isnull=True)),
+    )
+    fees = totals.pop("fees")
     return {
-        **orders.aggregate(
-            filled_contracts=Sum("filled_quantity", default=0),
-            working_orders=Count("pk", filter=Q(status__in=WORKING, settled_at__isnull=True)),
+        **totals,
+        "net_realized_pnl": (
+            None if totals["missing_fee_orders"] else totals["realized_pnl"] - fees
         ),
-        "settlement_credits": settlements.aggregate(total=Sum("amount", default=0))["total"],
         "orders": list(
             orders.order_by("-submitted_at", "-client_id").values(
                 "submitted_at", "ticker", "side", "status", "quantity", "filled_quantity",
                 "filled_price", "settlement_outcome", "settled_at",
+                realized_pnl=F("order_realized_pnl"),
                 strategy_name=F("version__strategy__name"),
                 strategy_version=F("version__version_number"),
             )[:25]

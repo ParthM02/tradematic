@@ -150,6 +150,8 @@ class LiveOrder(models.Model):
     filled_price = models.DecimalField(max_digits=12, decimal_places=8, null=True)
     settlement_outcome = models.CharField(max_length=3, blank=True, default="", db_default="")
     settled_at = models.DateTimeField(null=True)
+    broker_fees = models.DecimalField(max_digits=24, decimal_places=8, null=True)
+    fees_checked_at = models.DateTimeField(null=True)
 
     @property
     def gross_payout(self):

@@ -70,6 +70,18 @@ def order_observation(row, order):
     return status, broker_id, filled, price
 
 
+def collected_fees(row):
+    commission, fees = row.get("commission"), row.get("fees")
+    if not isinstance(commission, dict) or not isinstance(fees, list):
+        raise SnapshotError("missing_broker_fee_breakdown")
+    total = amount(commission.get("actual_commission"))
+    for fee in fees:
+        if not isinstance(fee, dict):
+            raise SnapshotError("invalid_broker_fee_breakdown")
+        total += amount(fee.get("actual_value"))
+    return total
+
+
 def order_payload(order):
     payload = {
         "combo_type": "NORMAL",
@@ -122,14 +134,24 @@ class WebullBroker:
             lambda: self.client.order_v3.place_order(self.account, [order_payload(order)])
         )[0]
 
-    def order(self, order):
+    def _order_row(self, order):
         response = read(
             lambda: self.client.order_v3.get_order_detail(self.account, order.client_id)
         )
         matched = list(matching(response, order.client_id))
         if len(matched) != 1:
             raise SnapshotError("order_detail_unavailable")
-        return order_observation(matched[0], order)
+        return matched[0]
+
+    def order(self, order):
+        return order_observation(self._order_row(order), order)
+
+    def order_fees(self, order):
+        row = self._order_row(order)
+        status, _, filled, price = order_observation(row, order)
+        if status not in TERMINAL or (filled, price) != (order.filled_quantity, order.filled_price):
+            raise SnapshotError("fee_lookup_fill_mismatch")
+        return collected_fees(row)
 
     def open_orders(self):
         return pages(
