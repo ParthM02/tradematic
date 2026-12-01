@@ -28,7 +28,7 @@ when elapsed >= 1m:
 
 
 class BrokerObservationTests(TestCase):
-    def test_latest_attempt_renders_locally_and_older_runs_cannot_overwrite_it(self):
+    def test_latest_attempt_is_stored_without_displaying_the_account_snapshot(self):
         now = timezone.now()
         snapshot = {
             "positions": [{"symbol": "KXBTC15M-TEST", "quantity": "2"}],
@@ -39,13 +39,14 @@ class BrokerObservationTests(TestCase):
             save_observation("prod", now - timedelta(seconds=1), "failed", {}, {}), 0
         )
         response = self.client.get("/broker-reconciliation/")
-        self.assertContains(response, "KXBTC15M-TEST")
-        self.assertContains(response, "Needs review")
+        self.assertNotContains(response, "KXBTC15M-TEST")
+        self.assertNotContains(response, "Needs review")
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.assertEqual(
             self.client.get("/broker-reconciliation/", REMOTE_ADDR="10.0.0.1").status_code, 403
         )
         self.assertEqual(BrokerObservation.objects.count(), 1)
+        self.assertEqual(BrokerObservation.objects.get(environment="prod").snapshot, snapshot)
 
 
 @override_settings(STRATEGY_ALLOW_SQLITE=True)

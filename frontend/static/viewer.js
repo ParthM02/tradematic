@@ -88,3 +88,43 @@ market.addEventListener('change',loadSeries);
 previous.addEventListener('click',()=>{if(market.selectedIndex>0){market.selectedIndex--;market.dispatchEvent(new Event('change',{bubbles:true}));}});
 next.addEventListener('click',()=>{if(market.selectedIndex<markets.length-1){market.selectedIndex++;market.dispatchEvent(new Event('change',{bubbles:true}));}});
 loadMarkets();
+
+const snapshotForm = document.querySelector('#kaggle-snapshot-form');
+const snapshotButton = document.querySelector('#fetch-kaggle-snapshot');
+const snapshotStatus = document.querySelector('#kaggle-snapshot-status');
+
+async function refreshSnapshot(start = false, followImport = false) {
+  snapshotButton.disabled = true;
+  try {
+    const options = {cache: 'no-store'};
+    if (start) {
+      snapshotStatus.hidden = false;
+      snapshotStatus.textContent = 'Starting local import…';
+      options.method = 'POST';
+      options.headers = {'X-CSRFToken': snapshotForm.elements.csrfmiddlewaretoken.value};
+    }
+    const response = await fetch(snapshotForm.action, options);
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.error || 'Could not check the local Kaggle snapshot.');
+    snapshotStatus.hidden = !state.message;
+    snapshotStatus.textContent = state.message || '';
+    if (state.state === 'running') {
+      setTimeout(() => refreshSnapshot(false, true), 2500);
+      return;
+    }
+    if (state.state === 'ready' && (start || followImport) && state.latest_date) {
+      date.value = state.latest_date;
+      loadMarkets();
+    }
+  } catch (error) {
+    snapshotStatus.hidden = false;
+    snapshotStatus.textContent = error.message;
+  }
+  snapshotButton.disabled = false;
+}
+
+snapshotForm?.addEventListener('submit', event => {
+  event.preventDefault();
+  refreshSnapshot(true);
+});
+if (snapshotForm) refreshSnapshot();

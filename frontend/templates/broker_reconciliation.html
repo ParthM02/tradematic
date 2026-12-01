@@ -1,14 +1,18 @@
 {% extends 'base.html' %}
+{% load tz %}
 {% block breadcrumb %}WEBULL RECONCILIATION{% endblock %}
 {% block content %}
 <div class="content">
   <div class="title-row">
     <h1>Webull reconciliation<span>.</span></h1>
     <div>
-      <button class="quiet-button" id="refresh-webull" type="button">Refresh Webull</button>
+      {% if not grading_demo %}<button class="quiet-button" id="refresh-webull" type="button">Refresh Webull</button>{% endif %}
       <a class="quiet-button" href="{% url 'dashboard' %}">Back to dashboard</a>
     </div>
   </div>
+  {% if grading_demo %}
+  <p class="paper-history-note">The recorded demo uses a local copy of paper activity. See the Dashboard for the snapshot.</p>
+  {% else %}
   <p id="broker-refresh-feedback" class="muted" role="status"></p>
   <form id="broker-refresh-form" hidden>{% csrf_token %}</form>
   <p class="paper-history-note">Gross payouts use the official result and the filled quantity. Account settlement credits show cash entries posted by Webull.</p>
@@ -18,15 +22,17 @@
   {% if live %}
   <section class="panel paper-portfolio">
     <div class="panel-head">
-      <div><h2>Live runner</h2><p class="muted">{{ live.updated_at|date:"Y-m-d H:i:s T" }}{% if live_fresh and live.reason %} · {{ live.reason }}{% endif %}</p></div>
+      <div><h2>Live runner</h2><p class="muted">{{ live.updated_at|utc|date:"Y-m-d H:i:s T" }}{% if live_fresh and live.reason %} · {{ live.reason }}{% endif %}</p></div>
+      {% if live.status != "needs_review" or not live_fresh %}
       <span class="tag">{% if live_fresh or live.status == "stopped" %}{{ live.status|title }}{% else %}Status stale{% endif %}</span>
+      {% endif %}
     </div>
     {% if orders %}
     <h3>Recent live strategy orders</h3>
     <div class="portfolio-table-wrap"><table class="paper-history portfolio-table">
       <thead><tr><th scope="col">Submitted UTC</th><th scope="col">Contract</th><th scope="col">Side</th><th scope="col">Status</th><th scope="col">Filled</th><th scope="col">Fill price (USD)</th><th scope="col">Result</th><th scope="col">Gross payout</th></tr></thead>
       <tbody>{% for order in orders %}
-        <tr><td>{{ order.submitted_at|date:"Y-m-d H:i:s" }}<br><small>{{ order.client_id }}</small></td>
+        <tr><td>{{ order.submitted_at|utc|date:"Y-m-d H:i:s" }}<br><small>{{ order.client_id }}</small></td>
           <td>{{ order.ticker }}</td><td>{{ order.side|upper }}</td><td>{% if order.settled_at %}Settled{% else %}{{ order.status }}{% endif %}</td>
           <td>{{ order.filled_quantity|floatformat:"-2" }} / {{ order.quantity }}</td><td>{{ order.filled_price|default_if_none:"—" }}</td>
           <td>{{ order.settlement_outcome|upper|default:"—" }}</td>
@@ -39,65 +45,12 @@
     <div class="portfolio-table-wrap"><table class="paper-history portfolio-table">
       <thead><tr><th scope="col">Posted UTC</th><th scope="col">Contract</th><th scope="col">Credit (USD)</th></tr></thead>
       <tbody>{% for entry in settlements %}
-        <tr><td>{{ entry.occurred_at|date:"Y-m-d H:i:s" }}</td><td>{{ entry.ticker }}</td><td>{{ entry.amount|floatformat:"2" }}</td></tr>
+        <tr><td>{{ entry.occurred_at|utc|date:"Y-m-d H:i:s" }}</td><td>{{ entry.ticker }}</td><td>{{ entry.amount|floatformat:"2" }}</td></tr>
       {% endfor %}</tbody>
     </table></div>
     {% endif %}
   </section>
   {% endif %}
-  {% for observation in observations %}
-  <section class="panel paper-portfolio">
-    <div class="panel-head">
-      <div><h2>{{ observation.environment|title }}</h2><p class="muted">Last attempt ended {{ observation.observed_at|date:"Y-m-d H:i:s T" }}</p></div>
-      <span class="tag">{% if observation.status == 'failed' %}Read failed{% else %}Needs review{% endif %}</span>
-    </div>
-    {% if observation.issues %}
-      <ul class="muted">
-        {% for section, issue in observation.issues.items %}
-          <li>{{ section|title }} · {{ issue }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-    {% with balance=observation.snapshot.balance %}
-    {% if balance %}
-      <dl class="portfolio-balances">
-        <div><dt>Cash (USD)</dt><dd>{{ balance.cash|default_if_none:"—" }}</dd></div>
-        <div><dt>Buying power (USD)</dt><dd>{{ balance.buying_power|default_if_none:"—" }}</dd></div>
-        <div><dt>Market value (USD)</dt><dd>{{ balance.market_value|default_if_none:"—" }}</dd></div>
-      </dl>
-    {% endif %}
-    {% endwith %}
-    <div class="portfolio-breakdown">
-      <section>
-        <h3>Positions</h3>
-        {% if 'positions' not in observation.snapshot %}<p class="muted">Positions unavailable.</p>
-        {% elif not observation.snapshot.positions %}<p class="muted">No positions returned.</p>
-        {% else %}
-        <div class="portfolio-table-wrap"><table class="paper-history portfolio-table">
-          <thead><tr><th scope="col">Symbol</th><th scope="col">Outcome</th><th scope="col">Quantity</th><th scope="col">Cost price</th></tr></thead>
-          <tbody>{% for row in observation.snapshot.positions %}
-            <tr><td>{{ row.symbol|default_if_none:"—" }}</td><td>{{ row.event_outcome|default_if_none:"—" }}</td><td>{{ row.quantity|default_if_none:"—" }}</td><td>{{ row.cost_price|default_if_none:"—" }}</td></tr>
-          {% endfor %}</tbody>
-        </table></div>
-        {% endif %}
-      </section>
-      <section>
-        <h3>Orders</h3>
-        {% if 'open_orders' in observation.snapshot %}
-          <details open><summary>Open orders ({{ observation.snapshot.open_orders|length }})</summary>
-          {% include 'broker_orders.html' with orders=observation.snapshot.open_orders only %}</details>
-        {% else %}<p class="muted">Open orders unavailable.</p>{% endif %}
-        {% if 'recent_orders' in observation.snapshot %}
-          <details><summary>Recent orders ({{ observation.snapshot.recent_orders|length }})</summary>
-          {% include 'broker_orders.html' with orders=observation.snapshot.recent_orders only %}</details>
-        {% else %}<p class="muted">Recent orders unavailable.</p>{% endif %}
-      </section>
-    </div>
-  </section>
-  {% empty %}
-    {% if not database_unavailable %}<p class="muted">No Webull account observations yet.</p>{% endif %}
-  {% endfor %}
-</div>
 <script src="/static/broker_refresh.js?v=1"></script>
 <script>
 document.getElementById('refresh-webull').addEventListener('click', async event => {
@@ -115,4 +68,6 @@ document.getElementById('refresh-webull').addEventListener('click', async event 
   }
 });
 </script>
+{% endif %}
+</div>
 {% endblock %}

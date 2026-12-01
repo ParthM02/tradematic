@@ -17,20 +17,22 @@
   function render() {
     rows.replaceChildren();
     const requested = status?.requested;
-    current.textContent = requested?.enabled ? `${requested.name} · v${requested.version} · ${requested.mode} requested` : 'No strategy requested';
-    const actual = status?.reported;
-    const live = status?.live;
-    if (requested?.enabled && requested.mode === 'live') {
-      reported.textContent = live?.state === 'active' && live.generation === requested.generation
-        ? 'Pi confirmed live trading for this version.'
-        : `Live worker ${live?.state || 'unavailable'}${live?.reason ? ' · ' + live.reason : ''}.`;
+    if (current) {
+      current.textContent = requested?.enabled ? `${requested.name} · v${requested.version} · ${requested.mode} requested` : 'No strategy requested';
+      const actual = status?.reported;
+      const live = status?.live;
+      if (requested?.enabled && requested.mode === 'live') {
+        reported.textContent = live?.state === 'active' && live.generation === requested.generation
+          ? 'Pi confirmed live trading for this version.'
+          : `Live worker ${live?.state || 'unavailable'}${live?.reason ? ' · ' + live.reason : ''}.`;
+      }
+      else if (!actual || actual.state === 'unknown') reported.textContent = 'Pi status is stale or unavailable.';
+      else if (actual.state === 'error') reported.textContent = `Paper worker error: ${actual.reason || 'Review runner status.'}`;
+      else if (requested && actual.generation === requested.generation && actual.state === 'loaded' && actual.version_id === requested.version_id) reported.textContent = 'Pi confirmed this version for paper trading.';
+      else if ((!requested || !requested.enabled) && actual.state === 'paused' && (!requested || actual.generation === requested.generation)) reported.textContent = 'Pi confirmed the paused state.';
+      else reported.textContent = 'Waiting for the Pi to confirm the latest request.';
+      pause.disabled = busy || !requested?.enabled;
     }
-    else if (!actual || actual.state === 'unknown') reported.textContent = 'Pi status is stale or unavailable.';
-    else if (actual.state === 'error') reported.textContent = `Paper worker error: ${actual.reason || 'Review runner status.'}`;
-    else if (requested && actual.generation === requested.generation && actual.state === 'loaded' && actual.version_id === requested.version_id) reported.textContent = 'Pi confirmed this version for paper trading.';
-    else if ((!requested || !requested.enabled) && actual.state === 'paused' && (!requested || actual.generation === requested.generation)) reported.textContent = 'Pi confirmed the paused state.';
-    else reported.textContent = 'Waiting for the Pi to confirm the latest request.';
-    pause.disabled = busy || !requested?.enabled;
     refreshButton.disabled = busy;
     for (const version of versions) {
       const row = document.createElement('article'); row.className = 'saved-row';
@@ -42,10 +44,13 @@
       const actions = document.createElement('div'); actions.className = 'saved-actions';
       const edit = document.createElement('a'); edit.className = 'quiet-button'; edit.textContent = 'View / edit script'; edit.href = `/playground/?version=${encodeURIComponent(version.id)}`;
       const paperRequested = requested?.enabled && requested.version_id === version.id && requested.mode === 'paper';
-      const enable = document.createElement('button'); enable.className = 'quiet-button'; enable.type = 'button'; enable.textContent = paperRequested ? 'Paper requested' : 'Enable paper';
-      enable.disabled = busy || paperRequested;
-      enable.addEventListener('click', () => assign(true, version.id));
-      actions.append(edit, enable);
+      actions.append(edit);
+      if (pause) {
+        const enable = document.createElement('button'); enable.className = 'quiet-button'; enable.type = 'button'; enable.textContent = paperRequested ? 'Paper requested' : 'Enable paper';
+        enable.disabled = busy || paperRequested;
+        enable.addEventListener('click', () => assign(true, version.id));
+        actions.append(enable);
+      }
       row.append(details, actions); rows.append(row);
     }
     message.textContent = versions.length ? `${versions.length} version${versions.length === 1 ? '' : 's'} shown.` : 'No saved strategies yet. Create one in the strategy lab.';
@@ -53,12 +58,12 @@
   }
   async function refresh() {
     if (busy) return;
-    busy = true; pause.disabled = true;
+    busy = true; if (pause) pause.disabled = true;
     let errorMessage = '';
     try {
-      const [list, state] = await Promise.all([request('/api/strategy/versions/'), request('/api/runner/status/')]);
+      const [list, state] = await Promise.all([request('/api/strategy/versions/'), pause ? request('/api/runner/status/') : {}]);
       versions = list.versions; next = list.next_offset; status = state; render();
-    } catch (error) { errorMessage = error.message; current.textContent = 'Status unavailable.'; reported.textContent = ''; }
+    } catch (error) { errorMessage = error.message; if (current) { current.textContent = 'Status unavailable.'; reported.textContent = ''; } }
     finally { busy = false; if (status) render(); if (errorMessage) message.textContent = errorMessage; }
   }
   async function assign(enabled, versionId) {
@@ -71,7 +76,7 @@
     } catch (error) { errorMessage = error.message; }
     finally { busy = false; render(); if (errorMessage) message.textContent = errorMessage; }
   }
-  pause.addEventListener('click', () => assign(false));
+  pause?.addEventListener('click', () => assign(false));
   refreshButton.addEventListener('click', refresh);
   more.addEventListener('click', async () => {
     if (busy || next === null) return;

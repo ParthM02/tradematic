@@ -6,24 +6,15 @@ from datetime import UTC, datetime, timedelta
 import pandas as pd
 
 from backend.recorder.records import hour_files, iter_records
-from frontend.engine import DATA, SOURCES, read_parts
+from frontend.engine import DATA, read_parts, replay_snapshot, replay_sources
+from frontend.grading_demo import DEMO_CAPTURE
 
 
-def sources_for(duration):
-    if duration == "15m":
-        return SOURCES
-    if duration == "hourly":
-        sources = [DATA / "pi_kaggle_refresh_20261119/parquet_hourly", DATA / "frontend_hourly"]
-        if not all(
-            (sources[1] / f"{name}.parquet").exists()
-            for name in ("markets", "settlements", "wb_quote")
-        ):
-            raise ValueError("Hourly data cache is missing; see frontend/README.md.")
-        return sources
-    raise ValueError("Invalid duration.")
+def sources_for(duration, snapshot=None):
+    return replay_sources(duration, snapshot=snapshot)
 
 
-def recorded_strikes(tickers, *, with_times=False):
+def recorded_strikes(tickers, *, with_times=False, snapshot=None):
     """Read recorded contract metadata, rejecting conflicting strike values."""
     wanted = set(tickers)
     values = {}
@@ -32,6 +23,8 @@ def recorded_strikes(tickers, *, with_times=False):
         DATA / f"pi_kaggle_refresh_{date}"
         for date in ("20261119", "20261122", "20261124", "20261125")
     ]
+    if snapshot:
+        roots = [snapshot] if snapshot == DEMO_CAPTURE else [*roots, snapshot]
     for root in roots:
         for path in hour_files(root, "markets"):
             for record in iter_records(path):
@@ -58,6 +51,11 @@ def recorded_strikes(tickers, *, with_times=False):
 
 
 def list_markets(asset, duration, date):
+    snapshot = replay_snapshot()
+    return _list_markets(asset, duration, date, sources_for(duration, snapshot), snapshot)
+
+
+def _list_markets(asset, duration, date, sources, snapshot):
     if asset not in ("BTC", "ETH", "SOL"):
         raise ValueError("Invalid asset.")
     try:
@@ -65,9 +63,8 @@ def list_markets(asset, duration, date):
     except ValueError as exc:
         raise ValueError("Choose a valid UTC date.") from exc
     start, end = int(day.timestamp() * 1000), int((day + timedelta(days=1)).timestamp() * 1000)
-    source = sources_for(duration)
     prefix = f"KX{asset}15M-" if duration == "15m" else f"KX{asset}D-"
-    df = read_parts("markets", ["ticker", "open_time", "close_time", "recv"], sources=source)
+    df = read_parts("markets", ["ticker", "open_time", "close_time", "recv"], sources=sources)
     df = df[df.ticker.str.startswith(prefix, na=False)].copy()
     df["open_ms"] = pd.to_datetime(df.open_time, utc=True, errors="coerce").astype("int64") // 10**6
     df["close_ms"] = (
@@ -76,7 +73,7 @@ def list_markets(asset, duration, date):
     length = (15 if duration == "15m" else 60) * 60000
     df = df[(df.open_ms >= start) & (df.open_ms < end) & (df.close_ms - df.open_ms == length)]
     df = df.sort_values("recv").drop_duplicates("ticker").sort_values(["open_ms", "ticker"])
-    strikes = recorded_strikes(df.ticker)
+    strikes = recorded_strikes(df.ticker, snapshot=snapshot)
     return [
         {
             "ticker": r.ticker,
@@ -89,7 +86,9 @@ def list_markets(asset, duration, date):
 
 
 def series(asset, duration, date, ticker):
-    markets = list_markets(asset, duration, date)
+    snapshot = replay_snapshot()
+    sources = sources_for(duration, snapshot)
+    markets = _list_markets(asset, duration, date, sources, snapshot)
     market = next((m for m in markets if m["ticker"] == ticker), None)
     if market is None:
         raise ValueError("Market is not in the selected date and asset.")
@@ -98,7 +97,7 @@ def series(asset, duration, date, ticker):
         "wb_quote",
         ["symbol", "recv", "yes_bid", "no_bid"],
         [("symbol", "=", ticker), ("recv", ">=", start), ("recv", "<", end)],
-        sources=sources_for(duration),
+        sources=sources,
     )
     quotes = quotes.sort_values("recv").drop_duplicates(["symbol", "recv", "yes_bid", "no_bid"])
     quotes["bucket"] = quotes.recv // 5000
@@ -121,6 +120,7 @@ def series(asset, duration, date, ticker):
         "cb_ticker",
         ["product", "recv", "bid", "ask"],
         [("product", "=", asset + "-USD"), ("recv", ">=", start), ("recv", "<", end)],
+        sources=sources_for("15m", snapshot),
     )
     spot = (
         spot.dropna(subset=["bid", "ask"])

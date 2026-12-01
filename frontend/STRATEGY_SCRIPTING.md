@@ -1,12 +1,12 @@
-# Writing Tradematic strategy scripts
+# Writing strategies in Tradescript
 
-Strategy scripts describe entry rules for prediction markets. In the Strategy Lab, open **Configuration → Script editor**, enter a script, and select **Validate & compile**. If validation succeeds, **Download JSON** saves a versioned strategy file containing the source and compiled rules. If you edit the source, validate again before downloading.
+Strategy scripts describe entry rules for prediction markets. In the Strategy Lab, open **Configuration → Tradescript**, enter a script, and select **Validate & compile**. If validation succeeds, **Download JSON** saves a versioned strategy file containing the source and compiled rules. If you edit the source, validate again before downloading.
 
-You can also select **Create starter from easy builder** after choosing Prediction markets and configuring the easy builder. The easy builder and script editor use the same prediction strategy compiler and replay. Creating a script copies the builder's strategy and replay settings into the editor.
+You can also select **Create starter from easy builder** after choosing Prediction markets and configuring the easy builder. The easy builder and Tradescript use the same prediction strategy compiler and replay. Creating a script copies the builder's strategy and replay settings into Tradescript.
 
-The easy builder's risk fields use `0` to disable a limit. In a script, omit the corresponding declaration instead. The generated script is an editable starting point: later changes to it do not update the easy builder, and advanced scripts are not converted back into builder settings.
+The easy builder's risk fields use `0` to disable a limit. In a script, omit the corresponding declaration. Once you generate a script, edit it in Tradescript.
 
-**Current status:** Scripts can be validated, downloaded, replayed, and saved as versioned artifacts in the Strategy Lab. A separate activation request can be polled and validated by the Pi runner; the runner does not yet evaluate live feeds or trade. The JSON file does not place trades. The replay supports scripted exposure, daily-loss, and per-contract order limits. Selling, cancellation, and automatic position closing are not implemented.
+Save a script in Strategy Lab to create a numbered version. The recorded demo saves to local SQLite. In the connected workspace, use **Saved Strategies** to request a version on the Pi and use the Dashboard to select paper or live execution.
 
 ## A first script
 
@@ -36,7 +36,7 @@ Each script must contain each of these declarations exactly once, and at least o
 | `market prediction` | `prediction` | Prediction markets only. |
 | `assets BTC, ETH` | One or more unique values from `BTC`, `ETH`, `SOL` | Underlying assets. Separate multiple assets with commas. |
 | `contract_duration 15m` | `15m` or `hourly` | Contract duration. |
-| `pyramiding false` | `true` or `false` | Whether the prototype evaluator can emit intents when an outstanding order is supplied. |
+| `pyramiding false` | `true` or `false` | Whether rules can request additional orders while an order for the contract is outstanding. |
 
 Declarations and keywords are case-sensitive. Lines beginning with `#` are comments; blank lines are ignored. Comments must occupy their own line. The strategy name uses JSON-style double quotes.
 
@@ -54,7 +54,7 @@ max_orders_per_contract 5
 - `max_daily_loss` pauses **new** orders for the remainder of the UTC day once portfolio equity falls by that dollar amount from the day's starting equity. Equity includes open positions marked to the latest recorded bid. Existing orders remain active and may still fill after the limit is reached.
 - `max_orders_per_contract` caps submitted orders for each contract over its lifetime, including orders that don't fill. It works with either setting of `pyramiding` and can bound repeated entries after fills.
 
-These limits apply to the replay only. The Pi runner can load a strategy but does not yet execute it or enforce risk limits. Replay risk state does not establish what the Pi will know about existing orders or positions after a restart.
+Replay and paper execution track risk against their simulated accounts. Live execution uses reconciled Webull account state, a persisted UTC-day loss latch, and the durable strategy order ledger.
 
 ## Rules and orders
 
@@ -74,7 +74,7 @@ buy no 2 contracts limit 45c
 
 Use `yes` or `no`, a whole-number quantity from 1 to 10,000, and `market` or `limit` followed by a price in cents. Limit prices must be strictly greater than `0c` and strictly less than `100c`. The current syntax requires the word `contracts`, including for a quantity of one. There can be up to 20 rules; each rule has one order action. Place variables before the rules that use them.
 
-In replay, `pyramiding false` prevents a new order for a contract while an earlier order for it is outstanding. If more than one rule is true in the same evaluation, only the first matching rule is used. With `pyramiding true`, all matching rules can submit orders, subject to cash and risk limits. Once an order fills, a still-true condition can submit another order even when pyramiding is disabled; use `max_orders_per_contract` to limit repeated entries. The evaluator itself does not submit exchange orders; live order management belongs to a future execution adapter.
+In replay, `pyramiding false` prevents a new order for a contract while an earlier order for it is outstanding. If more than one rule is true in the same evaluation, only the first matching rule is used. With `pyramiding true`, all matching rules can submit orders, subject to cash and risk limits. Once an order fills, a still-true condition can submit another order even when pyramiding is disabled; use `max_orders_per_contract` to limit repeated entries. The evaluator returns order intents. The replay and paper engines simulate those orders, and the live worker checks them against the reconciled Webull account before submission.
 
 ## Market fields
 
@@ -94,7 +94,7 @@ In replay, `pyramiding false` prevents a new order for a contract while an earli
 | `portfolio.equity` | USD | Shared cash plus marked value of open positions. |
 | `portfolio.cash` | USD | Cash available for new orders, after reservations. |
 
-Position and order fields apply to the contract being evaluated, not all contracts for an asset. Portfolio fields cover all selected contracts and assets. In replay, orders can fill after a later book update, so position fields change when the fill is processed. A stale mark retains the last observed bid. These values are replay state; the future live runner must supply reconciled state before using the same fields.
+Position and order fields describe the current contract. Portfolio fields cover the shared account state. In replay, position fields update when a fill is processed, and a stale mark retains the last observed bid. The live worker supplies reconciled holdings, outstanding orders and account values.
 
 Spot prices and contract prices are different types. `spot.mid > strike` is valid, as is `yes.ask <= 60c`; `spot.mid > 60c` is not. There is currently no literal syntax for a dollar-denominated spot price, so compare spot fields to other spot fields, such as `strike` or an SMA.
 
@@ -154,7 +154,7 @@ Additional indicators use one-minute closes, with the current observation as the
 - `bb_upper(spot.mid, 20m)` and `bb_lower(spot.mid, 20m)` are the arithmetic mean of 20 closes plus or minus two population standard deviations. Their result has the same price type as the field.
 - `volatility(spot.mid, 20m)` is the population standard deviation of 20 one-minute percentage returns from 21 closes. Its result is in percentage points; it is not annualized.
 
-Available contract-price fields can be used too, for example `sma(yes.ask, 30s)` or `sma((yes.ask + yes.bid) / 2, 30s)`. The prototype skips missing observations for `sma` and `percent_change`, while the new minute-based indicators require consecutive minutes. Gaps can make results misleading. It does not implement live quote-age checks or live feed handling. Conditions requiring an unavailable value do not match, except where another Boolean branch already determines the result (`false and unavailable` is false; `true or unavailable` is true).
+Available contract-price fields can be used too, for example `sma(yes.ask, 30s)` or `sma((yes.ask + yes.bid) / 2, 30s)`. The evaluator uses available observations for `sma` and `percent_change`. Minute-based indicators require consecutive minutes. Quote-age checks govern order eligibility during replay and Pi execution. Conditions requiring an unavailable value do not match, except where another Boolean branch already determines the result (`false and unavailable` is false; `true or unavailable` is true).
 
 ## More examples
 
@@ -187,13 +187,13 @@ when elapsed >= 10m and change < -0.10% and no.ask <= 55c:
     buy no 1 contracts limit 55c
 ```
 
-The replay selects the nearest available hourly strike plus two neighboring rungs on each side as spot changes. The live runner is not implemented.
+The replay selects the nearest available hourly strike plus up to two neighboring rungs on each side as spot changes.
 
 ## Script replay
 
-Choose up to seven UTC days and starting equity in the script editor, set the execution assumptions, then select **Run script replay**. The script itself chooses assets and contract duration. The replay evaluates on recorded Coinbase ticker and Webull book updates in receive-time order. Input Parquet timestamps have millisecond precision; exact duplicate records are removed and book updates come before spot updates when timestamps tie. This is a deterministic approximation where the original cross-feed order within a millisecond is unknown. The date range must contain complete, settled markets with recorded strikes; results therefore exclude markets without those records.
+Choose up to seven UTC days and starting equity in Tradescript, set the execution assumptions, then select **Run script replay**. The script itself chooses assets and contract duration. The replay evaluates on recorded Coinbase ticker and Webull book updates in receive-time order. Input Parquet timestamps have millisecond precision; exact duplicate records are removed and book updates come before spot updates when timestamps tie. This is a deterministic approximation where the original cross-feed order within a millisecond is unknown. The date range must contain complete, settled markets with recorded strikes; results therefore exclude markets without those records.
 
-The script editor defaults to a maximum book age of 2 seconds, maximum spot age of 10 seconds, and order latency of 0 milliseconds. Quote age is the time since the last recorded update: a stale or invalid book or spot quote prevents a new signal from placing an order, and a stale book cannot be used for a fill. An invalid spot update remains unavailable until a valid update arrives. These are adjustable replay assumptions, not live-feed guarantees. The easy builder has separate age and latency controls; **Create starter from easy builder** copies their current values to the script editor.
+Tradescript defaults to a maximum book age of 2 seconds, maximum spot age of 10 seconds, and order latency of 0 milliseconds. Quote age is the time since the last recorded update: a stale or invalid book or spot quote prevents a new signal from placing an order, and a stale book cannot be used for a fill. An invalid spot update remains unavailable until a valid update arrives. These are adjustable replay assumptions, not live-feed guarantees. The easy builder has separate age and latency controls; **Create starter from easy builder** copies their current values to Tradescript.
 
 Choose **Fixed fee**, **Kalshi taker**, or **Polymarket crypto taker**. Fixed fees are entered in cents per contract. For quantity `C` and price `P` in dollars, the Kalshi estimate uses `0.07 × C × P × (1 − P)`, rounding cost plus fee up to a centicent. The Polymarket estimate uses the same formula with a rate of 0.05 for BTC 15-minute markets and 0.01 otherwise, rounded to five decimal places. These are schedule assumptions, not historical market-specific fees; the Polymarket option is a comparison applied to the recorded quotes, not a replay of Polymarket order books.
 
@@ -201,7 +201,7 @@ A generated market order attempts a fill at the next recorded book update after 
 
 Starting cash is shared across selected assets. Cash is reserved for open orders and spent on fills, so the replay rejects orders that exceed available funds. Open positions are marked to the most recently observed bid. **Settlement delay** sets how many whole seconds after contract close the replay releases proceeds using the recorded outcome; `0` means instant settlement, and the maximum is 604,800 seconds (seven days). Existing orders expire at contract close regardless of the delay. Until settlement, the position retains its last recorded bid mark, its entry cost continues to count toward exposure, and its proceeds are unavailable for new orders. A position still awaiting settlement at the end of the replay remains marked at its last bid; its fill is excluded from win rate and shown in the replay details. Actual settlement timing and the value of an expired, unsettled contract may differ from these assumptions.
 
-If a mark becomes stale, the last observed bid remains in use; the chart retains each minute's first, last, high, and low equity, while drawdown is calculated on updates. Script controls set book and spot quote-age limits and order latency. Sharpe uses UTC daily portfolio equity with a zero risk-free rate; events exactly at midnight belong to the new day. Missing data can hide trades, and short runs may not produce a Sharpe ratio. Fees can use a fixed amount or the displayed Kalshi or Polymarket comparison models.
+If a mark becomes stale, the last observed bid remains in use; the chart retains each minute's first, last, high, and low equity, while drawdown is calculated on updates. Script controls set book and spot quote-age limits and order latency. Sharpe uses UTC daily portfolio equity with a zero risk-free rate; events exactly at midnight belong to the new day. Daily Sharpe requires at least two daily returns with nonzero variation. Select at least two UTC dates for prediction replay. Fees can use a fixed amount or the displayed Kalshi or Polymarket comparison models.
 
 The output reports return, filled trades, ending equity, maximum drawdown, daily-equity Sharpe ratio, and win rate. Win rate counts filled orders with a positive net settlement result. Hover over the equity chart for the displayed point's time, equity, P&L, and return. The replay details also report expired limits and orders rejected by cash or risk limits; a persistent signal can generate many rejected attempts.
 
@@ -230,4 +230,4 @@ This is a syntax example, not a recommendation. An indicator remains unavailable
 - **“Expected an indented buy order.”** Put one supported `buy` action on the line following a `when` condition, indented with spaces.
 - **“Limit price must be between 0c and 100c.”** Use a limit strictly between those values.
 
-Scripts are limited to 16 KB. The downloaded artifact includes a SHA-256 hash for consistency checking; the hash does not authenticate who created the file. The planned behavior and open design decisions are in [SCRIPTING_SPEC.md](../SCRIPTING_SPEC.md).
+Scripts are limited to 16 KB. The downloaded artifact includes a SHA-256 hash for consistency checking; the hash does not authenticate who created the file. See the [strategy scripting specification](../SCRIPTING_SPEC.md) for the artifact format and execution workflow.

@@ -21,7 +21,9 @@ from django.views.decorators.http import require_http_methods
 from backend.recorder.live_broker import WORKING
 from backend.recorder.paper_strategy import initial_state
 from frontend import easy_strategy, engine, script_replay, strategy_language
+from frontend import kaggle_snapshot
 from frontend import market_viewer as viewer
+from frontend.grading_demo import snapshot_data
 from frontend.models import (
     Assignment,
     BrokerObservation,
@@ -49,7 +51,7 @@ def database_endpoint(view):
     @wraps(view)
     def wrapped(request, *args, **kwargs):
         try:
-            if connection.vendor != "postgresql" and not getattr(
+            if connection.vendor != "postgresql" and not settings.TRADEMATIC_DEMO_MODE and not getattr(
                 settings, "STRATEGY_ALLOW_SQLITE", False
             ):
                 return JsonResponse(
@@ -159,6 +161,8 @@ def strategy_version(request, version_id):
 def request_assignment(request):
     if not local_request(request):
         return JsonResponse({"error": "Strategy management is available only locally."}, status=403)
+    if settings.TRADEMATIC_DEMO_MODE:
+        return JsonResponse({"error": "Use Strategy Lab replay to run a strategy in the recorded demo."}, status=409)
     try:
         if len(request.body) > 1000:
             raise ValueError("Invalid assignment.")
@@ -208,10 +212,11 @@ def request_assignment(request):
 def runner_status(request):
     if not local_request(request):
         return JsonResponse({"error": "Runner status is available only locally."}, status=403)
-    assignment = (
+    demo = settings.TRADEMATIC_DEMO_MODE
+    assignment = None if demo else (
         Assignment.objects.filter(pk=1).select_related("requested_version__strategy").first()
     )
-    status = RunnerStatus.objects.filter(pk=1).select_related("loaded_version__strategy").first()
+    status = None if demo else RunnerStatus.objects.filter(pk=1).select_related("loaded_version__strategy").first()
     dashboard = request.GET.get("dashboard") == "1"
     live_dashboard = dashboard and assignment and assignment.mode == "live"
     paper = None if live_dashboard else PaperAccount.objects.filter(pk=1).first()
@@ -230,7 +235,7 @@ def runner_status(request):
         except (TypeError, ValueError, KeyError, InvalidOperation):
             summary = {"error": "Paper ledger needs review."}
     now = datetime.now(UTC)
-    live = LiveRunner.objects.filter(pk=1).first()
+    live = None if demo else LiveRunner.objects.filter(pk=1).first()
     live_fresh = bool(live and live.lease_until and live.lease_until > now)
     fresh = bool(
         status
@@ -240,6 +245,7 @@ def runner_status(request):
     return JsonResponse(
         {
             "database": connection.vendor,
+            **({"demo": {"captured_at": snapshot_data()["captured_at"]}} if demo else {}),
             "paper": summary,
             **({"live_activity": live_dashboard_activity()} if live_dashboard else {}),
             "live": {
@@ -306,6 +312,7 @@ def live_dashboard_activity():
         fees=Sum("broker_fees", filter=settled_fills, default=0),
         missing_fee_orders=Count("pk", filter=settled_fills & Q(broker_fees__isnull=True)),
         filled_contracts=Sum("filled_quantity", default=0),
+        open_contracts=Sum("filled_quantity", filter=Q(settled_at__isnull=True), default=0),
         working_orders=Count("pk", filter=Q(status__in=WORKING, settled_at__isnull=True)),
     )
     fees = totals.pop("fees")
@@ -453,15 +460,15 @@ def clear_paper_history(request):
 def broker_reconciliation(request):
     if not local_request(request):
         return HttpResponseForbidden("Broker observations are available only locally.")
+    if settings.TRADEMATIC_DEMO_MODE:
+        return render(request, "broker_reconciliation.html")
     try:
-        observations = list(BrokerObservation.objects.exclude(observed_at=None).order_by("environment"))
         live = LiveRunner.objects.filter(pk=1).first()
         orders = list(LiveOrder.objects.order_by("-submitted_at")[:25])
         settlements = list(LiveSettlement.objects.order_by("-occurred_at")[:25])
     except DatabaseError:
         return render(request, "broker_reconciliation.html", {"database_unavailable": True}, status=503)
     return render(request, "broker_reconciliation.html", {
-        "observations": observations,
         "live": live,
         "live_fresh": bool(live and live.lease_until and live.lease_until > datetime.now(UTC)),
         "orders": orders,
@@ -475,6 +482,8 @@ def broker_reconciliation(request):
 def broker_refresh(request):
     if not local_request(request):
         return JsonResponse({"error": "Webull reconciliation is available only locally."}, status=403)
+    if settings.TRADEMATIC_DEMO_MODE:
+        return JsonResponse({"error": "Webull is disconnected in the recorded demo."}, status=409)
     if request.method == "POST":
         if not LiveRunner.objects.filter(pk=1, owner__isnull=False, lease_until__gt=Now()).exists():
             return JsonResponse({"error": "The Pi’s Webull worker is unavailable."}, status=409)
@@ -589,6 +598,20 @@ def replay(request):
 
 def market_viewer(request):
     return render(request, "market_viewer.html", {"active": "market_viewer"})
+
+
+@require_http_methods(["GET", "POST"])
+@never_cache
+def market_snapshot(request):
+    if not local_request(request):
+        return JsonResponse({"error": "Fetching a Kaggle snapshot is available only locally."}, status=403)
+    if settings.TRADEMATIC_DEMO_MODE:
+        return JsonResponse({"error": "The recorded demo uses bundled local replay data."}, status=409)
+    try:
+        state = kaggle_snapshot.start() if request.method == "POST" else kaggle_snapshot.status()
+    except OSError:
+        return JsonResponse({"error": "The local Kaggle snapshot directory is unavailable."}, status=503)
+    return JsonResponse(state, status=202 if request.method == "POST" and state["state"] == "running" else 200)
 
 
 def market_list(request):

@@ -7,6 +7,7 @@ urlpatterns = [
     path("market-viewer/", views.market_viewer, name="market_viewer"),
     path("api/markets/", views.market_list, name="market_list"),
     path("api/market-series/", views.market_series, name="market_series"),
+    path("api/markets/snapshot/", views.market_snapshot, name="market_snapshot"),
     path("docs/", views.documentation, name="documentation"),
     path("docs/spec/", views.scripting_spec, name="scripting_spec"),
     path("playground/", views.playground, name="playground"),

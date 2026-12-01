@@ -38,7 +38,7 @@
       role="tabpanel"
       aria-labelledby="config-tab"
     >
-      <div class="author-switch" role="group" aria-label="Strategy authoring mode"><button type="button" id="easy-view" aria-pressed="true">Easy builder</button><button type="button" id="script-view" aria-pressed="false">Script editor</button></div>
+      <div class="author-switch" role="group" aria-label="Strategy authoring mode"><button type="button" id="easy-view" aria-pressed="true">Easy builder</button><button type="button" id="script-view" aria-pressed="false">Tradescript</button></div>
       <div id="easy-builder">
       <div class="eyebrow">STRATEGY BUILDER</div>
       <h2>Configure your replay</h2>
@@ -301,21 +301,21 @@
         <div class="script-actions"><button class="button" type="submit">Run replay</button><button class="quiet-button" id="save-builder" type="button">Save prediction strategy</button></div>
         <label for="builder-name">STRATEGY NAME <span>for saving</span></label>
         <input id="builder-name" type="text" value="Easy builder" maxlength="80">
-        <p id="builder-save-status" class="script-status" role="status" aria-live="polite">Prediction strategy rules can be saved for paper trading. Replay dates, equity, fees, latency, quote ages and settlement delay are not saved. <a href="/saved-strategies/">View saved strategies</a>.</p>
+        <p id="builder-save-status" class="script-status" role="status" aria-live="polite">{% if grading_demo %}Prediction strategy rules are saved on this machine.{% else %}Prediction strategy rules can be saved for paper trading.{% endif %} Replay dates, equity, fees, latency, quote ages and settlement delay are not saved. <a href="/saved-strategies/">View saved strategies</a>.</p>
       </form>
       <div class="notice">
         ◈
         <div>
           <strong>Recorded data</strong>
           <p>
-            Local Kaggle captures, November 18–25 UTC. Coverage may contain
-            gaps; overlapping downloads are deduplicated.
+            {% if grading_demo %}The demo includes synthetic recordings for {{ demo_replay_date }} UTC.{% else %}Replay uses local captures. Fetch the latest Kaggle snapshot in
+            Market Viewer to add the published dates. Coverage may contain gaps.{% endif %}
           </p>
         </div>
       </div>
       </div>
       <div id="script-builder" hidden>
-        <div class="script-heading"><div><div class="eyebrow">STRATEGY SCRIPT · V1</div><h2>Write your strategy</h2><p class="muted">Define prediction-market rules and compile a portable strategy file.</p></div><span class="tag">PREDICTION MARKETS</span></div>
+        <div class="script-heading"><div><div class="eyebrow">TRADESCRIPT · V1</div><h2>Write your strategy</h2><p class="muted">Define prediction-market rules and compile a portable strategy file.</p></div><span class="tag">PREDICTION MARKETS</span></div>
         <div class="script-grid"><div class="script-main"><label for="strategy-source">STRATEGY SOURCE</label><textarea id="strategy-source" spellcheck="false" aria-describedby="script-help">strategy "Spot momentum"
 market prediction
 assets BTC, ETH
@@ -324,9 +324,9 @@ pyramiding false
 
 let momentum = percent_change(spot.mid, 5m)
 when elapsed >= 5m and momentum > 0.05% and yes.ask <= 60c:
-    buy yes 1 contracts limit 60c</textarea><div class="script-replay-controls"><div><label for="script-start">REPLAY START <span>UTC</span></label><input id="script-start" type="date" value="2026-11-18"></div><div><label for="script-end">REPLAY END <span>UTC · max 7 days</span></label><input id="script-end" type="date" value="2026-11-18"></div><div><label for="script-capital">STARTING EQUITY <span>USD</span></label><input id="script-capital" type="number" value="10000" min="100" max="10000000"></div><div><label for="script-fee-model">FEE MODEL</label><select id="script-fee-model"><option value="fixed">Fixed fee</option><option value="kalshi">Kalshi taker</option><option value="polymarket">Polymarket crypto taker</option></select></div><div id="script-fixed-fee"><label for="script-fee">ENTRY FEE <span>¢ / contract</span></label><input id="script-fee" type="number" value="1" min="0" max="100" step="0.1"></div><div><label for="script-book-age">MAX BOOK AGE <span>seconds</span></label><input id="script-book-age" type="number" value="2" min="0.1" max="300" step="0.1"></div><div><label for="script-spot-age">MAX SPOT AGE <span>seconds</span></label><input id="script-spot-age" type="number" value="10" min="0.1" max="300" step="0.1"></div><div><label for="script-latency">ORDER LATENCY <span>ms</span></label><input id="script-latency" type="number" value="0" min="0" max="60000" step="1"></div><div><label for="script-settlement-delay">SETTLEMENT DELAY <span>seconds · 0 = instant</span></label><input id="script-settlement-delay" type="number" value="0" min="0" max="604800" step="1"></div></div><div class="script-actions"><button class="button" id="run-script" type="button">Run script replay</button><button class="quiet-button" id="validate-script" type="button">Validate &amp; compile</button><button class="quiet-button" id="download-script" type="button" disabled>Download JSON</button><button class="quiet-button" id="save-script" type="button">Save to Neon</button><button class="quiet-button" id="generate-script" type="button">Create starter from easy builder</button></div><a class="script-docs-link" href="/saved-strategies/">Manage saved strategies</a><p id="script-status" class="script-status" role="status" aria-live="polite">Write a script, then validate it to generate a file.</p></div>
-        <aside class="script-reference" id="script-help"><div class="eyebrow">QUICK REFERENCE</div><h3>Build a rule</h3><a class="script-docs-link" href="/docs/">Read the full scripting guide</a><p>Declare assets, duration and pyramiding. Use one-line conditions with <code>and</code> / <code>or</code>, then indent a buy order.</p><code>buy yes 1 contracts market</code><code>buy no 2 contracts limit 45c</code><p>Fields: <code>elapsed</code>, <code>remaining</code>, <code>spot.mid</code>, <code>strike</code>, and <code>yes.bid</code>, <code>yes.ask</code>, <code>yes.spread</code> (also <code>no</code>).</p><p>Indicators: <code>percent_change</code>, <code>sma</code>, <code>ema</code>, <code>rsi</code>, <code>bb_upper</code>, <code>bb_lower</code>, and <code>volatility</code>. Compare matching units: <code>5m</code>, <code>60c</code>, <code>0.05%</code>.</p><p>Scripts compile to JSON. Replay processes recorded market updates. Save scripts to Neon and manage paper activation on Saved Strategies. Live execution is not connected.</p></aside></div>
-        <div class="notice">◈ <div><strong>Current scope</strong><p>Prediction strategies from both views use the same tick replay. Cash, exposure limits, and open positions are shared across assets. Activate a saved version from Saved Strategies.</p></div></div>
+    buy yes 1 contracts limit 60c</textarea><div class="script-replay-controls"><div><label for="script-start">REPLAY START <span>UTC</span></label><input id="script-start" type="date" value="2026-11-18"></div><div><label for="script-end">REPLAY END <span>UTC · max 7 days</span></label><input id="script-end" type="date" value="2026-11-18"></div><div><label for="script-capital">STARTING EQUITY <span>USD</span></label><input id="script-capital" type="number" value="10000" min="100" max="10000000"></div><div><label for="script-fee-model">FEE MODEL</label><select id="script-fee-model"><option value="fixed">Fixed fee</option><option value="kalshi">Kalshi taker</option><option value="polymarket">Polymarket crypto taker</option></select></div><div id="script-fixed-fee"><label for="script-fee">ENTRY FEE <span>¢ / contract</span></label><input id="script-fee" type="number" value="1" min="0" max="100" step="0.1"></div><div><label for="script-book-age">MAX BOOK AGE <span>seconds</span></label><input id="script-book-age" type="number" value="2" min="0.1" max="300" step="0.1"></div><div><label for="script-spot-age">MAX SPOT AGE <span>seconds</span></label><input id="script-spot-age" type="number" value="10" min="0.1" max="300" step="0.1"></div><div><label for="script-latency">ORDER LATENCY <span>ms</span></label><input id="script-latency" type="number" value="0" min="0" max="60000" step="1"></div><div><label for="script-settlement-delay">SETTLEMENT DELAY <span>seconds · 0 = instant</span></label><input id="script-settlement-delay" type="number" value="0" min="0" max="604800" step="1"></div></div><div class="script-actions"><button class="button" id="run-script" type="button">Run script replay</button><button class="quiet-button" id="validate-script" type="button">Validate &amp; compile</button><button class="quiet-button" id="download-script" type="button" disabled>Download JSON</button><button class="quiet-button" id="save-script" type="button">{% if grading_demo %}Save locally{% else %}Save to Neon{% endif %}</button><button class="quiet-button" id="generate-script" type="button">Create starter from easy builder</button></div><a class="script-docs-link" href="/saved-strategies/">Manage saved strategies</a><p id="script-status" class="script-status" role="status" aria-live="polite">Write a script, then validate it to generate a file.</p></div>
+        <aside class="script-reference" id="script-help"><div class="eyebrow">QUICK REFERENCE</div><h3>Build a rule</h3><a class="script-docs-link" href="/docs/">Read the Tradescript guide</a><p>Declare assets, duration and pyramiding. Use one-line conditions with <code>and</code> / <code>or</code>, then indent a buy order.</p><code>buy yes 1 contracts market</code><code>buy no 2 contracts limit 45c</code><p>Fields: <code>elapsed</code>, <code>remaining</code>, <code>spot.mid</code>, <code>strike</code>, and <code>yes.bid</code>, <code>yes.ask</code>, <code>yes.spread</code> (also <code>no</code>).</p><p>Indicators: <code>percent_change</code>, <code>sma</code>, <code>ema</code>, <code>rsi</code>, <code>bb_upper</code>, <code>bb_lower</code>, and <code>volatility</code>. Compare matching units: <code>5m</code>, <code>60c</code>, <code>0.05%</code>.</p><p>Scripts compile to JSON. Replay processes recorded market updates. {% if grading_demo %}Save scripts locally and reopen them from Saved Strategies.{% else %}Save scripts to Neon and manage activation in Saved Strategies.{% endif %}</p></aside></div>
+        <div class="notice">◈ <div><strong>Current scope</strong><p>Prediction strategies from both views use the same tick replay. Cash, exposure limits, and open positions are shared across assets. {% if grading_demo %}Replay a saved version by opening it from Saved Strategies.{% else %}Activate a saved version from Saved Strategies.{% endif %}</p></div></div>
       </div>
     </section>
     <section
@@ -348,7 +348,7 @@ when elapsed >= 5m and momentum > 0.05% and yes.ask <= 60c:
         <div><label>TRADES</label><strong id="trades">—</strong></div>
         <div><label>ENDING EQUITY</label><strong id="equity">—</strong></div>
         <div><label>MAX DRAWDOWN</label><strong id="drawdown">—</strong></div>
-        <div><label>SHARPE RATIO</label><strong id="sharpe">—</strong></div>
+        <div><label>DAILY SHARPE RATIO</label><strong id="sharpe" aria-describedby="sharpe-reason">—</strong><small id="sharpe-reason" class="muted" role="status" hidden></small></div>
         <div><label>WIN RATE</label><strong id="win_rate">—</strong></div>
       </div>
       <div class="chart-wrap">
@@ -376,5 +376,5 @@ when elapsed >= 5m and momentum > 0.05% and yes.ask <= 60c:
     </section>
   </div>
 </div>
-<script src="/static/lab.js?v=20261130-saved1"></script>
+<script src="/static/lab.js?v=20261201-sharpe1"></script>
 {% endblock %}

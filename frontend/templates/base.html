@@ -4,7 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Tradematic</title>
-    <link rel="stylesheet" href="{% static 'style.css' %}?v=20261130-live3" />
+    {% if not grading_demo %}
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" />
+    {% endif %}
+    <link rel="stylesheet" href="{% static 'style.css' %}?v=20261201-demo1" />
   </head>
   <body>
     <div class="shell">
@@ -27,7 +30,7 @@
         </nav>
         <div class="side-bottom">
           <div class="pulse"></div>
-          <div>RESEARCH ENVIRONMENT<small>Local workspace</small></div>
+          <div>RESEARCH ENVIRONMENT<small>{% if grading_demo %}Recorded demo{% else %}Local workspace{% endif %}</small></div>
         </div>
       </aside>
       <main>

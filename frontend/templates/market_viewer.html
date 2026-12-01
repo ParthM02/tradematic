@@ -4,7 +4,17 @@
 {% block content %}
 <div class="content viewer">
   <div class="eyebrow">RESEARCH WORKSPACE <span> / </span> MARKET DATA</div>
-  <div class="title-row"><div><h1>Market viewer<span>.</span></h1><p>Explore prediction markets alongside their underlying spot price.</p></div><div class="badge">◈ &nbsp; RECORDED DATA</div></div>
+  <div class="title-row"><div><h1>Market viewer<span>.</span></h1><p>Explore prediction markets alongside their underlying spot price.</p></div>
+    {% if grading_demo %}
+    <div class="badge">SYNTHETIC REPLAY DATA</div>
+    {% else %}
+    <form id="kaggle-snapshot-form" method="post" action="{% url 'market_snapshot' %}">
+      {% csrf_token %}
+      <button type="submit" class="quiet-button" id="fetch-kaggle-snapshot" aria-describedby="kaggle-snapshot-status">Fetch Kaggle snapshot</button>
+    </form>
+    {% endif %}
+  </div>
+  <p id="kaggle-snapshot-status" class="paper-history-note" role="status" hidden></p>
   <section class="panel viewer-filters" aria-label="Market selection">
     <div class="viewer-filter-heading"><div><div class="eyebrow">MARKET SELECTION</div><h2>Find a contract</h2></div><span class="tag">UTC</span></div>
     <form id="viewer-controls">
@@ -29,5 +39,5 @@
   </section>
 </div>
 <script src="{% static 'viewer-select.js' %}?v=20261128-1"></script>
-<script src="{% static 'viewer.js' %}?v=20261128-strike1"></script>
+<script src="{% static 'viewer.js' %}?v=20261201-snapshot2"></script>
 {% endblock %}

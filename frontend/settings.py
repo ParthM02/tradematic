@@ -15,10 +15,18 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
 ]
-INSTALLED_APPS = ["django.contrib.staticfiles", "frontend"]
+INSTALLED_APPS = ["frontend", "django.contrib.staticfiles"]
+TRADEMATIC_DEMO_MODE = (
+    os.environ.get("TRADEMATIC_DEMO_MODE") == "1" or not os.environ.get("DATABASE_URL", "").strip()
+)
 DATABASES = {
-    "default": dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}", conn_max_age=0
+    "default": (
+        {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR.parent / "backend/data/tradematic_demo.sqlite3",
+        }
+        if TRADEMATIC_DEMO_MODE
+        else dj_database_url.config(conn_max_age=0)
     )
 }
 TEMPLATES = [
@@ -26,6 +34,7 @@ TEMPLATES = [
         "BACKEND": "django.template.backends.django.DjangoTemplates",
         "DIRS": [BASE_DIR / "templates"],
         "APP_DIRS": True,
+        "OPTIONS": {"context_processors": ["frontend.grading_demo.demo_context"]},
     }
 ]
 STATIC_URL = "static/"

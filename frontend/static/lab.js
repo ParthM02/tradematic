@@ -122,6 +122,13 @@ canvas.addEventListener('keydown', event => {
   event.preventDefault(); selectedPoint = Math.max(0, Math.min(chartData.points.length - 1, selectedPoint + (event.key === 'ArrowRight' ? 1 : -1))); drawChart(selectedPoint);
 });
 window.addEventListener('resize', () => { if (chartData && !canvas.hidden && !document.querySelector('#replay-panel').hidden) drawChart(); });
+function showSharpe(value, reason) {
+  document.querySelector('#sharpe').textContent = value == null ? '—' : value.toFixed(2);
+  const explanation = document.querySelector('#sharpe-reason');
+  explanation.textContent = reason || '';
+  explanation.hidden = !reason;
+}
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const assets = [...document.querySelectorAll('input[name=asset]:checked')].map(input => input.value);
@@ -129,7 +136,8 @@ form.addEventListener('submit', async event => {
   const run = ++requestNumber, runMode = mode;
   const message = document.querySelector('#message');
   chartData = null; tooltip.hidden = true; message.hidden = false; canvas.hidden = true; message.textContent = 'Reading historical data… this can take a moment.';
-  for (const id of ['return','trades','equity','drawdown','sharpe','win_rate']) document.getElementById(id).textContent = '—';
+  for (const id of ['return','trades','equity','drawdown','win_rate']) document.getElementById(id).textContent = '—';
+  showSharpe();
   document.querySelector('#detail').textContent = 'RUNNING';
   document.querySelector('#mode-label').textContent = runMode === 'coin' ? 'COINS' : 'PREDICTION MARKETS';
   document.querySelector('#metric-assumptions').textContent = 'Sharpe uses consecutive observed UTC daily returns, annualized with √365 and a zero risk-free rate. Missing days are excluded; partial days count. Win rate counts positive net closed coin positions or settled contracts. Open positions are excluded.';
@@ -145,7 +153,7 @@ form.addEventListener('submit', async event => {
     document.querySelector('#return').textContent = data.return_pct.toFixed(2) + '%';
     document.querySelector('#trades').textContent = data.trades.toLocaleString();
     document.querySelector('#drawdown').textContent = data.drawdown.toFixed(2) + '%';
-    document.querySelector('#sharpe').textContent = data.sharpe === null ? '—' : data.sharpe.toFixed(2);
+    showSharpe(data.sharpe, data.sharpe_reason);
     document.querySelector('#win_rate').textContent = data.win_rate === null ? '—' : data.win_rate.toFixed(1) + '%';
     document.querySelector('#equity').textContent = '$' + data.points.at(-1).equity.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
     document.querySelector('#detail').textContent = data.detail;
@@ -202,7 +210,7 @@ saveScript.addEventListener('click', async () => {
   const source = scriptEditor.value;
   try {
     const result = await strategyRequest('/api/strategy/versions/', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({source})});
-    scriptMessage(source === scriptEditor.value ? `Saved ${result.name} · v${result.version}. Manage activation on Saved Strategies.` : `Saved ${result.name} · v${result.version}; newer edits are not saved.`);
+    scriptMessage(source === scriptEditor.value ? `Saved ${result.name} · v${result.version}. Open it in Saved Strategies.` : `Saved ${result.name} · v${result.version}; newer edits are not saved.`);
   } catch (error) { scriptMessage(error.message, true); }
   finally { saveScript.disabled = false; }
 });
@@ -222,7 +230,7 @@ builderSave.addEventListener('click', async () => {
   try {
     const generated = await strategyRequest('/api/strategy/builder/?' + params);
     const result = await strategyRequest('/api/strategy/versions/', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({source:generated.source})});
-    builderStatus.textContent = `Saved ${result.name} · v${result.version}. Manage activation on Saved Strategies.`;
+    builderStatus.textContent = `Saved ${result.name} · v${result.version}. Open it in Saved Strategies.`;
   } catch (error) { builderStatus.textContent = error.message; }
   finally { builderSave.disabled = false; }
 });
@@ -260,7 +268,8 @@ document.querySelector('#run-script').addEventListener('click', async () => {
   const run = ++requestNumber, message = document.querySelector('#message');
   chartData = null; tooltip.hidden = true; message.hidden = false; canvas.hidden = true;
   message.textContent = 'Replaying recorded markets… this can take a moment.';
-  for (const id of ['return','trades','equity','drawdown','sharpe','win_rate']) document.getElementById(id).textContent = '—';
+  for (const id of ['return','trades','equity','drawdown','win_rate']) document.getElementById(id).textContent = '—';
+  showSharpe();
   document.querySelector('#mode-label').textContent = 'SCRIPT REPLAY';
   document.querySelector('#metric-assumptions').textContent = 'Portfolio equity is marked to recorded bids. Sharpe uses UTC daily closing equity, zero risk-free rate and √365 annualization; days without updates retain the last mark. Win rate counts profitable settled fills.';
   document.querySelector('#detail').textContent = 'RUNNING';
@@ -274,7 +283,7 @@ document.querySelector('#run-script').addEventListener('click', async () => {
     document.querySelector('#return').textContent = data.return_pct.toFixed(2) + '%';
     document.querySelector('#trades').textContent = data.trades.toLocaleString();
     document.querySelector('#drawdown').textContent = data.drawdown.toFixed(2) + '%';
-    document.querySelector('#sharpe').textContent = data.sharpe === null ? '—' : data.sharpe.toFixed(2);
+    showSharpe(data.sharpe, data.sharpe_reason);
     document.querySelector('#win_rate').textContent = data.win_rate === null ? '—' : data.win_rate.toFixed(1) + '%';
     document.querySelector('#equity').textContent = '$' + data.points.at(-1).equity.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
     document.querySelector('#detail').textContent = data.detail;

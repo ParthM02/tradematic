@@ -3,13 +3,13 @@
 import numpy as np
 import pandas as pd
 
-from frontend.engine import SOURCES, read_parts
+from frontend.engine import daily_sharpe, read_parts, replay_snapshot
 from frontend.market_viewer import recorded_strikes, sources_for
 from frontend.portfolio_replay import simulate
 from frontend.strategy_runtime import validate_artifact
 
 
-def settlement_sharpe(points, capital, start_ms, end_ms):
+def settlement_sharpe_stats(points, capital, start_ms, end_ms):
     """Daily marked-equity returns; days with no observation retain the last mark."""
     timestamps = np.asarray([p["time"] for p in points], dtype=float)
     equities = np.asarray([p["equity"] for p in points], dtype=float)
@@ -20,12 +20,10 @@ def settlement_sharpe(points, capital, start_ms, end_ms):
         index = np.searchsorted(timestamps, boundary / 1000, side="left") - 1
         current = equities[index] if index >= 0 else previous
         if previous <= 0:
-            return None
+            return {"sharpe": None, "sharpe_reason": "A day started with nonpositive equity"}
         returns.append(current / previous - 1)
         previous = current
-    if len(returns) < 2 or np.std(returns, ddof=1) == 0:
-        return None
-    return float(np.mean(returns) / np.std(returns, ddof=1) * np.sqrt(365))
+    return daily_sharpe(returns)
 
 
 def run(
@@ -44,7 +42,8 @@ def run(
     validate_artifact(artifact)
     strategy = artifact["strategy"]
     duration = strategy["contract_duration"]
-    sources = sources_for(duration)
+    snapshot = replay_snapshot()
+    sources = sources_for(duration, snapshot)
     start_ms, end_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
     markets = read_parts("markets", ["ticker", "open_time", "close_time", "recv"], sources=sources)
     settlements = read_parts("settlements", ["ticker", "result"], sources=sources)
@@ -69,7 +68,7 @@ def run(
     settlements = settlements[settlements.ticker.isin(markets.ticker)]
     if settlements.ticker.duplicated().any():
         raise ValueError("Conflicting final settlement results in recorded data.")
-    strikes = recorded_strikes(markets.ticker, with_times=True)
+    strikes = recorded_strikes(markets.ticker, with_times=True, snapshot=snapshot)
     markets["strike"] = markets.ticker.map({k: v[0] for k, v in strikes.items()})
     markets["strike_known_ms"] = markets.ticker.map({k: v[1] for k, v in strikes.items()})
     all_known_markets = markets.dropna(subset=["strike"]).copy()
@@ -115,7 +114,7 @@ def run(
                 ("recv", ">=", start_ms - 86400000),
                 ("recv", "<", end_ms),
             ],
-            sources=SOURCES,
+            sources=sources_for("15m", snapshot),
         )
         spot = spot.dropna(subset=["recv"]).sort_values("recv", kind="stable").drop_duplicates()
         if (
@@ -148,6 +147,6 @@ def run(
         universe=all_known_markets,
         fee_model=fee_model,
     )
-    result["sharpe"] = settlement_sharpe(result["points"], capital, start_ms, end_ms)
+    result.update(settlement_sharpe_stats(result["points"], capital, start_ms, end_ms))
     result["detail"] += f", {missing_books} markets without quote books"
     return result

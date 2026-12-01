@@ -373,7 +373,7 @@ def test_settlement_sharpe_includes_flat_days():
     import math
     from statistics import mean, stdev
 
-    from frontend.script_replay import settlement_sharpe
+    from frontend.script_replay import settlement_sharpe_stats
 
     start = EPOCH
     points = [
@@ -382,26 +382,32 @@ def test_settlement_sharpe_includes_flat_days():
         {"time": EPOCH // 1000 + 2 * 86400 + 3600, "equity": 1210},
     ]
     daily = [0.1, 0.0, 0.1]
-    assert settlement_sharpe(points, 1000, start, start + 3 * 86400000) == pytest.approx(
-        mean(daily) / stdev(daily) * math.sqrt(365)
-    )
-    assert settlement_sharpe(points[:1], 1000, start, start + 3 * 86400000) is None
+    stats = settlement_sharpe_stats(points, 1000, start, start + 3 * 86400000)
+    assert stats["sharpe_reason"] is None
+    assert stats["sharpe"] == pytest.approx(mean(daily) / stdev(daily) * math.sqrt(365))
+    assert settlement_sharpe_stats(points[:1], 1000, start, start + 3 * 86400000) == {
+        "sharpe": None,
+        "sharpe_reason": "Daily returns have zero volatility",
+    }
+    assert settlement_sharpe_stats(points, 1000, start, start + 86400000) == {
+        "sharpe": None,
+        "sharpe_reason": "Needs at least 2 daily returns",
+    }
 
 
 def test_sharpe_assigns_midnight_events_to_the_new_utc_day():
     import math
     from statistics import mean, stdev
 
-    from frontend.script_replay import settlement_sharpe
+    from frontend.script_replay import settlement_sharpe_stats
 
     points = [
         {"time": EPOCH / 1000, "equity": 1000},
         {"time": EPOCH / 1000 + 86400, "equity": 1100},
     ]
     daily = [0.0, 0.1]
-    assert settlement_sharpe(points, 1000, EPOCH, EPOCH + 2 * 86400000) == pytest.approx(
-        mean(daily) / stdev(daily) * math.sqrt(365)
-    )
+    stats = settlement_sharpe_stats(points, 1000, EPOCH, EPOCH + 2 * 86400000)
+    assert stats["sharpe"] == pytest.approx(mean(daily) / stdev(daily) * math.sqrt(365))
 
 
 def test_recorded_strike_known_time_and_conflicts():

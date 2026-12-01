@@ -1,0 +1,1042 @@
+{
+  "captured_at": "2026-12-01T08:04:06.085446+00:00",
+  "records": [
+    {
+      "model": "frontend.savedstrategy",
+      "pk": "3f0cb47e-9eb5-4f17-93a7-5404a2b6858c",
+      "fields": {
+        "owner": "local",
+        "name": "favorite ten",
+        "created_at": "2026-11-30T22:09:19.124Z"
+      }
+    },
+    {
+      "model": "frontend.savedstrategy",
+      "pk": "87c0690b-aa86-40f2-a1a0-5dcf3c81fbd7",
+      "fields": {
+        "owner": "local",
+        "name": "Spot momentum",
+        "created_at": "2026-11-30T20:13:53.344Z"
+      }
+    },
+    {
+      "model": "frontend.savedstrategyversion",
+      "pk": "67045996-5acc-488d-b81e-d5ae1885df68",
+      "fields": {
+        "strategy": "3f0cb47e-9eb5-4f17-93a7-5404a2b6858c",
+        "version_number": 2,
+        "artifact": {
+          "sha256": "95abeefc1dac37158da6ae39ce898ee72905e895ec4f12ba57c1be59bd5d13f8",
+          "source": "strategy \"favorite ten\"\nmarket prediction\nassets BTC, ETH, SOL\ncontract_duration 15m\npyramiding false\nmax_orders_per_contract 1\n\nwhen elapsed >= 10m and yes.ask >= 20c and yes.ask <= 80c and yes.spread <= 100c and yes.bid >= no.bid:\n    buy yes 1 contracts limit 80c\n\nwhen elapsed >= 10m and no.ask >= 20c and no.ask <= 80c and no.spread <= 100c and no.bid > yes.bid:\n    buy no 1 contracts limit 80c\n",
+          "language": "tradematic-script",
+          "strategy": {
+            "name": "favorite ten",
+            "risk": {
+              "max_orders_per_contract": 1
+            },
+            "rules": [
+              {
+                "action": {
+                  "side": "yes",
+                  "quantity": 1,
+                  "order_type": "limit",
+                  "limit_price": 0.8
+                },
+                "condition": {
+                  "op": "and",
+                  "args": [
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "elapsed",
+                        "type": "duration"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "duration",
+                        "value": 600
+                      }
+                    },
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.2
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.8
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.spread",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 1.0
+                      }
+                    },
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.bid",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "field",
+                        "name": "no.bid",
+                        "type": "contract"
+                      }
+                    }
+                  ],
+                  "type": "bool"
+                }
+              },
+              {
+                "action": {
+                  "side": "no",
+                  "quantity": 1,
+                  "order_type": "limit",
+                  "limit_price": 0.8
+                },
+                "condition": {
+                  "op": "and",
+                  "args": [
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "elapsed",
+                        "type": "duration"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "duration",
+                        "value": 600
+                      }
+                    },
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "no.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.2
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "no.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.8
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "no.spread",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 1.0
+                      }
+                    },
+                    {
+                      "op": "gt",
+                      "left": {
+                        "op": "field",
+                        "name": "no.bid",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "field",
+                        "name": "yes.bid",
+                        "type": "contract"
+                      }
+                    }
+                  ],
+                  "type": "bool"
+                }
+              }
+            ],
+            "assets": [
+              "BTC",
+              "ETH",
+              "SOL"
+            ],
+            "market": "prediction",
+            "pyramiding": false,
+            "definitions": [],
+            "contract_duration": "15m"
+          },
+          "schema_version": 1,
+          "language_version": 1
+        },
+        "artifact_sha256": "95abeefc1dac37158da6ae39ce898ee72905e895ec4f12ba57c1be59bd5d13f8",
+        "schema_version": 1,
+        "language_version": 1,
+        "created_at": "2026-11-30T22:30:26.591Z"
+      }
+    },
+    {
+      "model": "frontend.savedstrategyversion",
+      "pk": "c7b78a68-f6a6-4675-8df6-6ce9bbf56022",
+      "fields": {
+        "strategy": "87c0690b-aa86-40f2-a1a0-5dcf3c81fbd7",
+        "version_number": 1,
+        "artifact": {
+          "sha256": "31ff63dc3d1504cf86795c9abc036ef9585938a515f96e09bd16ccf3fc8b5a58",
+          "source": "strategy \"Spot momentum\"\nmarket prediction\nassets BTC, ETH\ncontract_duration 15m\npyramiding false\n\nlet momentum = percent_change(spot.mid, 5m)\nwhen elapsed >= 5m and momentum > 0.05% and yes.ask <= 60c:\n    buy yes 1 contracts limit 60c",
+          "language": "tradematic-script",
+          "strategy": {
+            "name": "Spot momentum",
+            "rules": [
+              {
+                "action": {
+                  "side": "yes",
+                  "quantity": 1,
+                  "order_type": "limit",
+                  "limit_price": 0.6
+                },
+                "condition": {
+                  "op": "and",
+                  "args": [
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "elapsed",
+                        "type": "duration"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "duration",
+                        "value": 300
+                      }
+                    },
+                    {
+                      "op": "gt",
+                      "left": {
+                        "op": "variable",
+                        "name": "momentum",
+                        "type": "percent"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "percent",
+                        "value": 0.05
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.6
+                      }
+                    }
+                  ],
+                  "type": "bool"
+                }
+              }
+            ],
+            "assets": [
+              "BTC",
+              "ETH"
+            ],
+            "market": "prediction",
+            "pyramiding": false,
+            "definitions": [
+              {
+                "name": "momentum",
+                "expression": {
+                  "op": "percent_change",
+                  "type": "percent",
+                  "field": {
+                    "op": "field",
+                    "name": "spot.mid",
+                    "type": "spot"
+                  },
+                  "window_seconds": 300
+                }
+              }
+            ],
+            "contract_duration": "15m"
+          },
+          "schema_version": 1,
+          "language_version": 1
+        },
+        "artifact_sha256": "31ff63dc3d1504cf86795c9abc036ef9585938a515f96e09bd16ccf3fc8b5a58",
+        "schema_version": 1,
+        "language_version": 1,
+        "created_at": "2026-11-30T20:13:53.535Z"
+      }
+    },
+    {
+      "model": "frontend.savedstrategyversion",
+      "pk": "f9c4d2f1-c793-4261-ab45-e7f218b25373",
+      "fields": {
+        "strategy": "3f0cb47e-9eb5-4f17-93a7-5404a2b6858c",
+        "version_number": 1,
+        "artifact": {
+          "sha256": "15d7b9b17a3875354153287e78f407c0d134e39e4b466d72b0a2f299566304b3",
+          "source": "strategy \"favorite ten\"\nmarket prediction\nassets BTC, ETH, SOL\ncontract_duration 15m\npyramiding false\n\nwhen elapsed >= 10m and yes.ask >= 20c and yes.ask <= 80c and yes.spread <= 100c and yes.bid >= no.bid:\n    buy yes 1 contracts limit 80c\n\nwhen elapsed >= 10m and no.ask >= 20c and no.ask <= 80c and no.spread <= 100c and no.bid > yes.bid:\n    buy no 1 contracts limit 80c\n",
+          "language": "tradematic-script",
+          "strategy": {
+            "name": "favorite ten",
+            "rules": [
+              {
+                "action": {
+                  "side": "yes",
+                  "quantity": 1,
+                  "order_type": "limit",
+                  "limit_price": 0.8
+                },
+                "condition": {
+                  "op": "and",
+                  "args": [
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "elapsed",
+                        "type": "duration"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "duration",
+                        "value": 600
+                      }
+                    },
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.2
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.8
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.spread",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 1.0
+                      }
+                    },
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "yes.bid",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "field",
+                        "name": "no.bid",
+                        "type": "contract"
+                      }
+                    }
+                  ],
+                  "type": "bool"
+                }
+              },
+              {
+                "action": {
+                  "side": "no",
+                  "quantity": 1,
+                  "order_type": "limit",
+                  "limit_price": 0.8
+                },
+                "condition": {
+                  "op": "and",
+                  "args": [
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "elapsed",
+                        "type": "duration"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "duration",
+                        "value": 600
+                      }
+                    },
+                    {
+                      "op": "ge",
+                      "left": {
+                        "op": "field",
+                        "name": "no.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.2
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "no.ask",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 0.8
+                      }
+                    },
+                    {
+                      "op": "le",
+                      "left": {
+                        "op": "field",
+                        "name": "no.spread",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "literal",
+                        "type": "contract",
+                        "value": 1.0
+                      }
+                    },
+                    {
+                      "op": "gt",
+                      "left": {
+                        "op": "field",
+                        "name": "no.bid",
+                        "type": "contract"
+                      },
+                      "type": "bool",
+                      "right": {
+                        "op": "field",
+                        "name": "yes.bid",
+                        "type": "contract"
+                      }
+                    }
+                  ],
+                  "type": "bool"
+                }
+              }
+            ],
+            "assets": [
+              "BTC",
+              "ETH",
+              "SOL"
+            ],
+            "market": "prediction",
+            "pyramiding": false,
+            "definitions": [],
+            "contract_duration": "15m"
+          },
+          "schema_version": 1,
+          "language_version": 1
+        },
+        "artifact_sha256": "15d7b9b17a3875354153287e78f407c0d134e39e4b466d72b0a2f299566304b3",
+        "schema_version": 1,
+        "language_version": 1,
+        "created_at": "2026-11-30T22:09:19.312Z"
+      }
+    },
+    {
+      "model": "frontend.paperaccount",
+      "pk": 1,
+      "fields": {
+        "state": {
+          "day": 20788,
+          "cash": "10001.20",
+          "orders": [
+            {
+              "id": "47eb7114-1b71-4bea-a4b6-832c1c07f808",
+              "cost": "0.78",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796086800.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26NOV302000-00",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796086500.8898883,
+              "last_mark": "0.76",
+              "fill_price": 0.77,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796086500.536016
+            },
+            {
+              "id": "0352c6e5-6ec3-49cf-8244-37c9562e483e",
+              "cost": "0.77",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796086800.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXSOL15M-26NOV302000-00",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796086519.6191516,
+              "last_mark": "0.75",
+              "fill_price": 0.76,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796086519.316775
+            },
+            {
+              "id": "d7f1ce4e-a9f9-4b63-ab6f-25c7125a44b1",
+              "cost": "0.79",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796086800.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26NOV302000-00",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796086519.7244124,
+              "last_mark": "0.77",
+              "fill_price": 0.78,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796086519.3818734
+            },
+            {
+              "id": "3f45cbd0-cbb3-4872-9c80-dcbea7075356",
+              "cost": "0.69",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796087700.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26NOV302015-15",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796087580.7508972,
+              "last_mark": "0.67",
+              "fill_price": 0.68,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796087580.448719
+            },
+            {
+              "id": "dc08e7a9-7695-49aa-a888-2077a2864bca",
+              "cost": "0.61",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796087700.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXSOL15M-26NOV302015-15",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796087599.2913795,
+              "last_mark": "0.58",
+              "fill_price": 0.6,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796087598.9822872
+            },
+            {
+              "id": "2a55b815-ad72-4121-9eac-ef16c1969382",
+              "cost": "0.72",
+              "side": "no",
+              "type": "limit",
+              "close": 1796087700.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26NOV302015-15",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796087626.3362653,
+              "last_mark": "0.7",
+              "fill_price": 0.71,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796087626.0337389
+            },
+            {
+              "id": "e92cea5d-ddea-4112-a2c5-35adce1f6de0",
+              "cost": "0.79",
+              "side": "no",
+              "type": "limit",
+              "close": 1796090400.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26NOV302100-00",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796090100.377589,
+              "last_mark": "0.77",
+              "fill_price": 0.78,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796090100.0747595
+            },
+            {
+              "id": "f0553c1c-ad9f-4998-bc8b-113c887646c8",
+              "cost": "0.80",
+              "side": "no",
+              "type": "limit",
+              "close": 1796090400.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXSOL15M-26NOV302100-00",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796090101.7952378,
+              "last_mark": "0.78",
+              "fill_price": 0.79,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796090101.462385
+            },
+            {
+              "id": "59a7c5f2-a74d-4bee-987a-c2ff2efeb2d7",
+              "cost": "0.80",
+              "side": "no",
+              "type": "limit",
+              "close": 1796090400.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26NOV302100-00",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796090108.6255808,
+              "last_mark": "0.78",
+              "fill_price": 0.79,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796090108.3128726
+            },
+            {
+              "id": "9a005569-e801-465f-b30f-177263ea24d3",
+              "cost": "0.61",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796093100.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXSOL15M-26NOV302145-45",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796092800.400953,
+              "last_mark": "0.59",
+              "fill_price": 0.6,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796092800.096149
+            },
+            {
+              "id": "65bac78c-9413-4667-8cb9-07bea43522f1",
+              "cost": "0.59",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796093100.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26NOV302145-45",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796092800.4419756,
+              "last_mark": "0.57",
+              "fill_price": 0.58,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796092800.1364403
+            },
+            {
+              "id": "1b0fe6aa-5012-499b-b691-72cf5c03a99c",
+              "cost": "0.81",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796093100.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26NOV302145-45",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796092800.5216112,
+              "last_mark": "0.79",
+              "fill_price": 0.8,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796092800.2184894
+            },
+            {
+              "id": "c2fc2795-1655-4d32-9a6d-528f4cd1cfb2",
+              "cost": "0.78",
+              "side": "no",
+              "type": "limit",
+              "close": 1796094000.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26NOV302200-00",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796093959.075086,
+              "last_mark": "0.74",
+              "fill_price": 0.77,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796093958.765238
+            },
+            {
+              "id": "cd01cf7c-c07a-4acb-907a-b782ad9068c1",
+              "cost": "0.77",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796095800.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXSOL15M-26NOV302230-30",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796095500.5851798,
+              "last_mark": "0.75",
+              "fill_price": 0.76,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796095500.2515924
+            },
+            {
+              "id": "e67b4a68-e952-453b-9964-bb0d8ef61290",
+              "cost": "0.62",
+              "side": "yes",
+              "type": "limit",
+              "close": 1796095800.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26NOV302230-30",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796095500.6061435,
+              "last_mark": "0.6",
+              "fill_price": 0.61,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796095500.3019757
+            },
+            {
+              "id": "d0e0f621-71b6-476f-ac85-0e7f8f90df30",
+              "cost": "0.69",
+              "side": "no",
+              "type": "limit",
+              "close": 1796104800.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXSOL15M-26DEC010100-00",
+              "outcome": "no",
+              "resting": true,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796104500.7293868,
+              "last_mark": "0.66",
+              "fill_price": 0.68,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796104500.1133573
+            },
+            {
+              "id": "4e4494e0-ddbf-4b9f-b115-b2d0af9c6172",
+              "cost": "0.68",
+              "side": "no",
+              "type": "limit",
+              "close": 1796105700.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26DEC010115-15",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796105400.316991,
+              "last_mark": "0.66",
+              "fill_price": 0.67,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796105400.015038
+            },
+            {
+              "id": "9a749f06-4a02-4d5b-94eb-436fdaea8ddc",
+              "cost": "0.53",
+              "side": "no",
+              "type": "limit",
+              "close": 1796105700.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26DEC010115-15",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796105400.4360707,
+              "last_mark": "0.51",
+              "fill_price": 0.52,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796105400.131986
+            },
+            {
+              "id": "fc8064c5-b366-4d5b-9552-befd72eedbdb",
+              "cost": "0.76",
+              "side": "no",
+              "type": "limit",
+              "close": 1796106600.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26DEC010130-30",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796106300.3031313,
+              "last_mark": "0.74",
+              "fill_price": 0.75,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796106300.000744
+            },
+            {
+              "id": "2a974276-7976-4515-a6f8-257c0015b40d",
+              "cost": "0.80",
+              "side": "no",
+              "type": "limit",
+              "close": 1796106600.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26DEC010130-30",
+              "outcome": "no",
+              "resting": true,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796106312.5519462,
+              "last_mark": "0.78",
+              "fill_price": 0.79,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796106311.9349463
+            },
+            {
+              "id": "fd120685-ff3f-456a-9ca9-d73cb951a2e1",
+              "cost": "0.74",
+              "side": "no",
+              "type": "limit",
+              "close": 1796106600.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXSOL15M-26DEC010130-30",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796106312.4216723,
+              "last_mark": "0.71",
+              "fill_price": 0.73,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796106312.1190088
+            },
+            {
+              "id": "6599942d-97dc-4edd-bbe3-67d18cb2efda",
+              "cost": "0.79",
+              "side": "no",
+              "type": "limit",
+              "close": 1796107500.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26DEC010145-45",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796107200.4095209,
+              "last_mark": "0.77",
+              "fill_price": 0.78,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796107200.1070595
+            },
+            {
+              "id": "e21334d9-ca1e-4f83-bfb5-815b314f4293",
+              "cost": "0.52",
+              "side": "no",
+              "type": "limit",
+              "close": 1796107500.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXSOL15M-26DEC010145-45",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796107200.5523493,
+              "last_mark": "0.5",
+              "fill_price": 0.51,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796107200.239858
+            },
+            {
+              "id": "3d978a37-73d9-4eda-96e9-0c1cf6f8fd07",
+              "cost": "0.79",
+              "side": "no",
+              "type": "limit",
+              "close": 1796107500.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26DEC010145-45",
+              "outcome": "no",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796107201.7424037,
+              "last_mark": "0.77",
+              "fill_price": 0.78,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796107201.4197762
+            },
+            {
+              "id": "d35327a6-1cad-4e4d-bed6-03d3b1af1aad",
+              "cost": "0.80",
+              "side": "no",
+              "type": "limit",
+              "close": 1796112000.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXETH15M-26DEC010300-00",
+              "outcome": "yes",
+              "resting": true,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796111778.2396677,
+              "last_mark": "0.78",
+              "fill_price": 0.79,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796111761.753058
+            },
+            {
+              "id": "d43772ef-9213-4beb-9547-f37fdb93ccd4",
+              "cost": "0.77",
+              "side": "no",
+              "type": "limit",
+              "close": 1796112000.0,
+              "limit": 0.8,
+              "status": "settled",
+              "ticker": "KXBTC15M-26DEC010300-00",
+              "outcome": "yes",
+              "resting": false,
+              "quantity": 1,
+              "reserved": "0.81",
+              "filled_at": 1796111762.1847699,
+              "last_mark": "0.75",
+              "fill_price": 0.76,
+              "version_id": "67045996-5acc-488d-b81e-d5ae1885df68",
+              "submitted_at": 1796111761.8722944
+            }
+          ],
+          "schema": 1,
+          "capital": "10000",
+          "daily_start": "10000",
+          "daily_halted": false
+        },
+        "revision": 0,
+        "updated_at": "2026-12-01T08:00:39.440Z"
+      }
+    }
+  ]
+}

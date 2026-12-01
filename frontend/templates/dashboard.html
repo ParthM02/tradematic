@@ -1,17 +1,17 @@
 {% extends 'base.html' %}{% block breadcrumb %}DASHBOARD{% endblock %}{% block content %}
 <div class="content">
-  <div class="eyebrow">SYSTEM OVERVIEW <span> / </span> RASPBERRY PI</div>
+  <div class="eyebrow">SYSTEM OVERVIEW <span> / </span> {% if grading_demo %}LOCAL WORKSPACE{% else %}RASPBERRY PI{% endif %}</div>
   <div class="title-row">
     <div>
       <h1>Mission control<span>.</span></h1>
       <p>Your trading operation, all in one place.</p>
     </div>
-    <div class="badge"><i></i> <span id="connection-badge">AWAITING CONNECTION</span></div>
+    <div class="badge"><i></i> <span id="connection-badge">{% if grading_demo %}RECORDED DEMO{% else %}AWAITING CONNECTION{% endif %}</span></div>
   </div>
   <div class="metrics dashboard-metrics" id="dashboard-metrics">
     <div class="metric">
-      <label>DEVICE STATUS</label><strong id="device-metric">—</strong
-      ><small>Based on the latest Pi poll</small>
+      <label>{% if grading_demo %}WORKSPACE{% else %}DEVICE STATUS{% endif %}</label><strong id="device-metric">{% if grading_demo %}Local demo{% else %}—{% endif %}</strong
+      ><small>{% if grading_demo %}Recorded paper trading{% else %}Based on the latest Pi poll{% endif %}</small>
     </div>
     <div class="metric" data-trading-mode="paper" hidden>
       <label>REALIZED PAPER P&L</label><strong id="paper-pnl">—</strong
@@ -34,10 +34,13 @@
       <label>LIVE CONTRACTS FILLED</label><strong id="live-filled-contracts">—</strong><small>Cumulative strategy fills</small>
     </div>
     <div class="metric" data-trading-mode="live" hidden>
+      <label>LIVE OPEN CONTRACTS</label><strong id="live-open-contracts">—</strong><small>Strategy fills awaiting settlement</small>
+    </div>
+    <div class="metric" data-trading-mode="live" hidden>
       <label>WORKING LIVE ORDERS</label><strong id="live-working-orders">—</strong><small>Broker-reported open strategy orders</small>
     </div>
     <div class="metric">
-      <label>LAST POLL</label><strong id="poll-metric">—</strong
+      <label>{% if grading_demo %}SNAPSHOT DATE{% else %}LAST POLL{% endif %}</label><strong id="poll-metric">—</strong
       ><small>UTC</small>
     </div>
   </div>
@@ -75,14 +78,14 @@
       </div>
     </div>
   </section>
-  <div class="grid">
+  <div class="{% if grading_demo %}demo-dashboard{% else %}grid{% endif %}">
     <section class="panel big" data-trading-mode="paper" hidden>
       <div class="panel-head">
         <div>
           <div class="eyebrow">SIMULATED ORDERS</div>
           <h2>Paper trade history</h2>
         </div>
-        <button type="button" class="quiet-button" id="paper-history-clear" disabled>Reset paper account</button>
+        {% if not grading_demo %}<button type="button" class="quiet-button" id="paper-history-clear" disabled>Reset paper account</button>{% endif %}
       </div>
       <p class="paper-history-note">Orders are simulated. P&amp;L is shown after settlement and includes the paper entry fee.</p>
       <p id="paper-history-message" class="muted" role="status" aria-live="polite">Loading paper history…</p>
@@ -109,6 +112,15 @@
         </table>
       </div>
     </section>
+    {% if grading_demo %}
+    <section class="panel" aria-labelledby="demo-snapshot-title">
+      <div class="panel-head">
+        <div><h2 id="demo-snapshot-title">Recorded demo</h2><p class="muted" id="demo-snapshot-note">Loading the local snapshot…</p></div>
+        <button class="quiet-button" id="refresh-runner" type="button">Refresh</button>
+      </div>
+      <p class="paper-history-note">Explore the recorded paper trades or open Strategy Lab to save and replay a strategy locally.</p>
+    </section>
+    {% else %}
     <section class="panel">
       <div class="panel-head">
         <div>
@@ -147,6 +159,7 @@
         </div>
       </div>
     </section>
+    {% endif %}
   </div>
   <div class="bottom-link">
     <div>
@@ -158,8 +171,8 @@
   </div>
 </div>
 <form id="paper-history-confirmation" hidden>{% csrf_token %}</form>
-<script src="/static/paper_history.js?v=5"></script>
-<script src="/static/broker_refresh.js?v=1"></script>
+<script src="/static/paper_history.js?v=6"></script>
+{% if not grading_demo %}<script src="/static/broker_refresh.js?v=1"></script>{% endif %}
 <script>
 const pauseStrategyButton = document.getElementById('pause-dashboard-strategy');
 const pauseStrategyFeedback = document.getElementById('pause-strategy-feedback');
@@ -198,6 +211,7 @@ function renderLiveActivity(activity) {
     ? `Waiting for Webull fees on ${missing} settled order${missing === 1 ? '' : 's'}`
     : 'Webull commission and fees included';
   document.getElementById('live-filled-contracts').textContent = contracts.format(activity.filled_contracts);
+  document.getElementById('live-open-contracts').textContent = contracts.format(activity.open_contracts);
   document.getElementById('live-working-orders').textContent = contracts.format(activity.working_orders);
   renderTable('live-orders', activity.orders, order => [
     utc(order.submitted_at), `${order.ticker} · ${order.strategy_name} v${order.strategy_version}`,
@@ -233,18 +247,43 @@ function renderPaperPortfolio(paper) {
   ]);
 }
 
+function renderActivity(data, mode) {
+  if (mode === 'live') {
+    renderLiveActivity(data.live_activity);
+  } else {
+    const paper = data.paper;
+    document.getElementById('paper-pnl').textContent = paper?.realized_pnl != null ? usd.format(paper.realized_pnl) : '—';
+    document.getElementById('paper-fills').textContent = paper?.fills ?? '—';
+    document.getElementById('paper-open-contracts').textContent = paper?.open_contracts ?? '—';
+    renderPaperPortfolio(paper);
+  }
+  document.getElementById('dashboard-metrics').dataset.mode = mode;
+  for (const section of document.querySelectorAll('[data-trading-mode]')) {
+    section.hidden = section.dataset.tradingMode !== mode;
+  }
+  document.dispatchEvent(new CustomEvent('dashboard:mode', {detail: mode}));
+}
+
 async function refreshRunnerStatus() {
   const database = document.getElementById('database-state');
   const button = document.getElementById('refresh-runner');
   if (button.disabled || pauseRequestInFlight || liveRequestInFlight) return;
-  pauseStrategyButton.disabled = true;
-  liveToggle.disabled = true;
+  if (pauseStrategyButton) pauseStrategyButton.disabled = true;
+  if (liveToggle) liveToggle.disabled = true;
   button.disabled = true;
   button.textContent = 'Refreshing…';
   try {
     const response = await fetch('/api/runner/status/?dashboard=1', {cache: 'no-store'});
     if (!response.ok) throw new Error();
     const data = await response.json();
+    if (data.demo) {
+      const captured = new Date(data.demo.captured_at).toISOString();
+      document.getElementById('poll-metric').textContent = captured.slice(0, 10);
+      document.getElementById('demo-snapshot-note').textContent =
+        `Paper history captured ${captured.slice(0, 19).replace('T', ' ')} UTC.`;
+      renderActivity(data, 'paper');
+      return;
+    }
     requestedStrategy = data.requested;
     const liveMode = data.requested?.mode === 'live';
     const worker = liveMode ? data.live : data.reported;
@@ -273,25 +312,15 @@ async function refreshRunnerStatus() {
     document.getElementById('device-metric').textContent = worker?.state || '—';
     document.getElementById('poll-metric').textContent = worker?.last_poll ? new Date(worker.last_poll).toISOString().slice(11, 19) : '—';
     document.getElementById('runner-detail').textContent = liveMode ? 'Live runner status' : sameGeneration && worker.state === 'error' ? 'Paper strategy paused' : data.paper?.daily_halted ? 'Paper daily-loss limit reached' : matched ? 'Request last confirmed by Pi' : worker?.state === 'unknown' ? 'Pi status is stale or unavailable' : 'Awaiting Pi confirmation';
-    if (liveMode) {
-      renderLiveActivity(data.live_activity);
-    } else {
-      const paper = data.paper;
-      document.getElementById('paper-pnl').textContent = paper?.realized_pnl != null ? usd.format(paper.realized_pnl) : '—';
-      document.getElementById('paper-fills').textContent = paper?.fills ?? '—';
-      document.getElementById('paper-open-contracts').textContent = paper?.open_contracts ?? '—';
-      renderPaperPortfolio(paper);
-    }
-    const mode = liveMode ? 'live' : 'paper';
-    document.getElementById('dashboard-metrics').dataset.mode = mode;
-    for (const section of document.querySelectorAll('[data-trading-mode]')) {
-      section.hidden = section.dataset.tradingMode !== mode;
-    }
-    document.dispatchEvent(new CustomEvent('dashboard:mode', {detail: mode}));
+    renderActivity(data, liveMode ? 'live' : 'paper');
     document.getElementById('runner-message').textContent = liveMode ? worker?.reason || worker?.state || 'Live runner unavailable.' : worker?.last_poll ? `Last successful poll: ${worker.last_poll}. ${worker.reason || ''}` : 'No successful Pi poll recorded.';
     pauseStrategyButton.disabled = !data.requested?.enabled;
   } catch {
     requestedStrategy = null;
+    if (!liveToggle) {
+      document.getElementById('demo-snapshot-note').textContent = 'Could not load the local snapshot.';
+      return;
+    }
     liveFeedback.textContent = 'Could not load trading mode.';
     for (const section of document.querySelectorAll('[data-trading-mode]')) section.hidden = true;
     document.dispatchEvent(new CustomEvent('dashboard:mode', {detail: null}));
@@ -307,7 +336,7 @@ async function refreshRunnerStatus() {
     button.textContent = 'Refresh';
   }
 }
-liveToggle.addEventListener('click', async () => {
+liveToggle?.addEventListener('click', async () => {
   if (liveToggle.disabled || !requestedStrategy?.enabled) return;
   const request = requestedStrategy;
   const useLive = request.mode !== 'live';
@@ -339,7 +368,7 @@ liveToggle.addEventListener('click', async () => {
   await refreshRunnerStatus();
   if (errorMessage) liveFeedback.textContent = errorMessage;
 });
-pauseStrategyButton.addEventListener('click', async () => {
+pauseStrategyButton?.addEventListener('click', async () => {
   if (pauseStrategyButton.disabled || pauseRequestInFlight) return;
   pauseRequestInFlight = true;
   pauseStrategyButton.disabled = true;
@@ -371,6 +400,7 @@ document.getElementById('refresh-runner').addEventListener('click', async () => 
   const button = document.getElementById('refresh-runner');
   if (button.disabled || pauseRequestInFlight || liveRequestInFlight) return;
   await refreshRunnerStatus();
+  if (!liveToggle) return;
   button.disabled = true;
   const feedback = document.getElementById('broker-refresh-feedback');
   const token = document.getElementById('paper-history-confirmation').elements.namedItem('csrfmiddlewaretoken').value;
@@ -384,6 +414,6 @@ document.getElementById('refresh-runner').addEventListener('click', async () => 
   await refreshRunnerStatus();
 });
 refreshRunnerStatus();
-setInterval(refreshRunnerStatus, 900000);
+if (liveToggle) setInterval(refreshRunnerStatus, 900000);
 </script>
 {% endblock %}

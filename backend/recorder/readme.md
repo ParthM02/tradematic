@@ -20,8 +20,8 @@ The SDK waits for approval, then caches the token in `backend/data/recorder/.web
 
 ## Live strategy on the Pi
 
-Apply the Django migrations once against the shared Neon database. Restart the
-current recorder in the same tmux session with both trading workers enabled:
+Provide the shared Neon `DATABASE_URL` to the Pi. Apply the Django migrations
+against that database, then start the recorder with both trading workers enabled.
 
 ```sh
 uv run --frozen --only-group recorder --only-group paper \
@@ -36,22 +36,20 @@ install includes the database dependencies and omits the frontend packages.
 The recorder keeps recording with a single Webull quote stream. Enable the
 desired version in **Saved Strategies**, then turn on **Live trading** in the
 Dashboard and confirm. Switching it off requests paper trading for the same
-version. The worker checks activation every 900 seconds by default. For a demonstration, pass
-`--strategy-poll-seconds 30`. **Request pause** blocks new submissions through the
-Neon assignment check. Open orders and positions remain at Webull.
+version. The worker checks activation every 900 seconds by default. Use
+`--strategy-poll-seconds 30` for a 30-second poll interval. **Pause strategy**
+blocks new submissions through the Neon assignment check. Open orders and
+positions remain at Webull.
 
 The **Webull reconciliation** page displays the live lease status, recent
 strategy orders, cumulative fills, official market results and broker settlement
-credits. The worker backfills results for previously filled live orders after
-migration 0007. A losing fill shows a zero gross payout. After migration 0008,
-the Dashboard's **Refresh** also asks the Pi for a read-only Webull account
-snapshot. The reconciliation page has its own **Refresh Webull** button.
-After migration 0009 the worker retrieves actual Webull commission and exchange
-fees for settled strategy fills. The Dashboard shows after-fees P&L once the
-broker charges are available for those orders.
-Live order
-history is separate from the paper reset. Unknown submissions are checked by
-client order ID and never automatically resent. An external open order or missing
+credits. The worker backfills official results for previously filled live orders.
+A losing fill shows a zero gross payout. In live mode, the Dashboard's **Refresh**
+and the reconciliation page's **Refresh Webull** request a read-only broker refresh
+through the Pi. The Dashboard reports realized live P&L before and after fees,
+using Webull commission and fees for the latter once the charges are available.
+
+Unknown submissions are checked by their original client order ID. An external open order or missing
 broker data pauses new orders until the account can be reconciled. A dropped
 quote feed that latches `feed_lost` requires a worker restart. Use HTTP-only
 probes on the Mac while the Pi owns the Webull event-contract quote session.
@@ -184,9 +182,8 @@ cd ~/tradematic && uv run --frozen --only-group recorder python -m backend.recor
 ## Optional paper strategy worker
 
 The recorder can share its existing Coinbase and Webull updates with a separate paper
-worker. It never submits live orders. The existing recorder runs unchanged unless
-`--paper-strategy` is supplied. To use it on a future start, install both dependency
-groups and make the Neon `DATABASE_URL` available to the process:
+worker. Install both dependency groups and provide the Neon `DATABASE_URL` to
+start the recorder with paper execution.
 
 ```sh
 uv sync --frozen --only-group recorder --only-group paper
@@ -218,9 +215,8 @@ enough displayed size, and use a fixed one-cent fee per contract. Resting limit 
 require the price to trade through the limit. There are no partial fills or queue-position
 model. Market data is limited to the recorder's existing subscriptions, so hourly rungs
 without a Webull quote cannot trade. Indicators warm up from newly received data, and
-paper P&L shown on the dashboard is realized at settlement. The worker has not been
-benchmarked on the Pi; high event rates or long indicator windows may trigger the
-feed-loss pause.
+paper P&L shown on the dashboard is realized at settlement. High event rates or
+long indicator windows can trigger the feed-loss pause.
 
 ## Kalshi maintenance
 

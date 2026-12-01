@@ -1,18 +1,51 @@
 # Tradematic frontend
 
-From the repository root, run `uv sync --group recorder` and `uv run --group recorder python frontend/manage.py runserver`. Open http://127.0.0.1:8000/.
+## Offline grading demo
 
-For script syntax, supported fields, and examples, see [Writing Tradematic strategy scripts](STRATEGY_SCRIPTING.md).
+From a fresh checkout, run this from the repository root and open http://127.0.0.1:8000/.
 
-The overview reports the latest Neon strategy request and runner acknowledgement. Trade counts and P&L remain placeholders. The strategy lab reads the locally downloaded Kaggle Parquet captures in `backend/data/pi_kaggle_refresh_20261119/parquet_shock` and the `parquet` directories of the November 22, 24, and 25 refreshes. These sources overlap; duplicate observations are removed. Coverage can have gaps and depends on these local files.
+```sh
+uv run --frozen python frontend/manage.py runserver
+```
 
-The script editor can save immutable strategy versions to Postgres and separately request that the Pi load one. Configure `DATABASE_URL` in the environment or the repository's `.env`; saving and activation report an error if Postgres is not configured, rather than silently saving to the app's SQLite fallback. Run the runner on the Pi with `uv run python -m backend.strategy_runner`. It polls every 900 seconds (15 minutes); use `--interval 60` for a presentation or `--once` for a single check. The Pi needs its own environment with the same database connection and a checkout containing the interpreter and migrations. A successful poll validates the saved artifact and acknowledges the exact requested generation. On a database failure the process drops its loaded artifact and pauses locally; status in Neon can only be refreshed once it reconnects. The dashboard marks a report older than 35 minutes or dated in the future as unknown. The runner **does not evaluate live ticks, place paper or live orders, or reconcile broker state**. Existing broker orders and positions are untouched.
+With no `DATABASE_URL`, Django starts the **Recorded Demo**. On the first start it
+creates `backend/data/tradematic_demo.sqlite3` and loads the checked-in snapshot
+of saved strategy versions and paper history. The Dashboard shows the capture
+date. You can save and reopen your own strategy versions on this machine. The
+demo uses only local data and starts without cloud or broker credentials.
 
-There is no login yet. Strategy management and runner-status API endpoints accept loopback requests only; keep Django bound to localhost and do not put it behind a publicly accessible reverse proxy. Configure authentication and a deployment security model before remote access. This initial single-runner implementation does not yet provide the order ledger, lease, reconciliation, or live risk enforcement in [the Neon database specification](../NEON_DATABASE_SPEC.md).
+To try Market Viewer or Strategy Lab replay, select **November 18, 2026 UTC**
+and use either the 15-minute or hourly prediction markets. The price sample for
+that date is synthetic. The paper history is a separate snapshot from the real
+paper worker. Set `TRADEMATIC_DEMO_MODE=1` before starting Django to try the same
+offline workspace in a checkout that already has a cloud database configured.
+
+## Connected workspace
+
+Set `DATABASE_URL` and run `uv run --frozen --group recorder python frontend/manage.py runserver`.
+
+For script syntax, supported fields, and examples, see [Writing strategies in Tradescript](STRATEGY_SCRIPTING.md).
+
+On the local Django server, open **Market Viewer** and click **Fetch Kaggle snapshot**. The import uses `KAGGLE_DATASET` and the Kaggle credentials available to the Django process. It downloads the latest published version in the background and prepares it under `backend/data/kaggle_snapshot`. Market Viewer and Strategy Lab can use the snapshot as soon as it reports ready. The first download can be large, and coverage ends with the latest published recording. Existing local captures remain available, and duplicate observations are removed.
+
+Tradescript saves immutable strategy versions to Postgres. Use **Saved
+Strategies** to select a version and the Dashboard to switch between paper and
+live trading or pause new orders. The Dashboard shows the requested mode and the
+Pi's confirmation. [Pi recorder setup](../backend/recorder/readme.md#live-strategy-on-the-pi)
+
+In paper mode, the Dashboard shows available cash, open positions, performance
+by strategy version, and paper order history. **Reset paper account** clears the
+simulated ledger. In live mode, the Dashboard shows realized P&L before and
+after fees, filled contracts, filled contracts awaiting settlement, and working
+orders. **Refresh** also requests a Webull refresh through the Pi. The
+reconciliation page shows runner status, live strategy orders, and settlement
+credits. [Neon database and execution](../NEON_DATABASE_SPEC.md)
+
+Strategy management and runner-status API endpoints accept loopback requests only.
 
 Coin replay uses minute-end Coinbase bid/ask quotes, with a prior-minute momentum or mean-reversion signal, configurable allocation and fees. It exits at the last observed bid across data gaps, which is optimistic. Prediction replay processes recorded Webull and Coinbase updates, infers asks from opposite bids, reserves shared cash for orders, and marks positions to bids before official settlement. Resting orders use a conservative trade-through approximation; actual queue position is unknown. Neither simulation models slippage or all outage effects; results are research estimates, not executable performance.
 
-Hourly replays use `backend/data/pi_kaggle_refresh_20261119/parquet_hourly` and a cache built from the later raw Kaggle captures. Rebuild that cache with `PYTHONPATH=. uv run --group recorder python frontend/prepare_hourly.py` after downloading new captures. The cache is local data, not versioned source. Hourly strikes are evaluated separately and may overlap. Entry conditions can be timed from open or close; simulated orders reach the next book update after the configured latency. Coin stop loss, take profit, and maximum holding time are evaluated on observed minute-end quotes, with optional cooldown after a risk exit.
+The Market Viewer import prepares 15-minute and hourly markets together. Older hourly downloads can also be prepared with `PYTHONPATH=. uv run --group recorder python frontend/prepare_hourly.py`. Hourly strikes are evaluated separately and may overlap. Entry conditions can be timed from open or close; simulated orders reach the next book update after the configured latency. Coin stop loss, take profit, and maximum holding time are evaluated on observed minute-end quotes, with optional cooldown after a risk exit.
 
 The development server is intended for local use only; configure a secret key, hosts, authentication, and deployment settings before exposing it.
 
@@ -20,4 +53,4 @@ Multi-asset coin replays split starting equity equally into independent asset sl
 
 Prediction fee options are estimates applied to recorded Kalshi quotes: fixed cents per contract, Kalshi general taker fees (0.07 × C × P × (1 − P), with cost plus fee rounded up to a centicent), or Polymarket crypto taker fees (0.05 for the analogous BTC 15-minute up/down category, otherwise 0.01; rounded to five decimal places). These are current schedule assumptions, not historical market-specific fees; Polymarket comparisons do not use Polymarket quotes. See https://kalshi.com/docs/kalshi-fee-schedule.pdf and https://docs.polymarket.com/trading/fees. Spot trading retains its configurable basis-point fee.
 
-Prediction-market strategies from the easy builder and script editor now use the same tick replay and shared portfolio. The replay reserves cash, marks open positions to recorded bids, models resting orders conservatively with a strict ask trade-through, and supports optional script-defined exposure, daily-loss, and per-contract order limits. Actual queue position, partial fills, and hidden liquidity are not available in the captured data. See [Writing Tradematic strategy scripts](STRATEGY_SCRIPTING.md) for assumptions and usage.
+Prediction-market strategies from the easy builder and Tradescript use the same tick replay and shared portfolio. The replay reserves cash, marks open positions to recorded bids, models resting orders conservatively with a strict ask trade-through, and supports optional script-defined exposure, daily-loss, and per-contract order limits. Actual queue position, partial fills, and hidden liquidity are not available in the captured data. See [Writing strategies in Tradescript](STRATEGY_SCRIPTING.md) for assumptions and usage.

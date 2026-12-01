@@ -1,7 +1,7 @@
 import json
 import queue
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -130,6 +130,7 @@ class LiveWorkflowTests(TestCase):
         self.assertFalse(data["requested"]["enabled"])
         self.assertIsNone(data["paper"])
         self.assertEqual(Decimal(activity["filled_contracts"]), Decimal("0.25"))
+        self.assertEqual(Decimal(activity["open_contracts"]), Decimal("0.25"))
         self.assertEqual(activity["working_orders"], 1)
         self.assertEqual(Decimal(activity["realized_pnl"]), 0)
         self.assertEqual(Decimal(activity["net_realized_pnl"]), 0)
@@ -165,7 +166,13 @@ class LiveWorkflowTests(TestCase):
         self.assertFalse(result["pending"])
         self.assertIsNotNone(result["observed_at"])
         self.assertEqual(result["status"], "needs_review")
-        self.assertContains(self.client.get("/broker-reconciliation/"), "Open orders (0)")
+        self.store.report("needs_review", "invalid_settlement_symbol")
+        response = self.client.get("/broker-reconciliation/")
+        self.assertContains(response, "Live runner")
+        self.assertContains(response, "invalid_settlement_symbol")
+        self.assertNotContains(response, "Needs_Review")
+        self.assertNotContains(response, "<h2>Prod</h2>", html=True)
+        self.assertNotContains(response, "individual_us_executions_unverified")
         self.assertEqual(self.client.post(url).status_code, 202)
 
     def test_cumulative_fill_and_cash_activity_reconcile_once(self):
@@ -223,6 +230,9 @@ class LiveWorkflowTests(TestCase):
             {order.client_id: ("FILLED", "broker-order", Decimal(1), Decimal("0.55"))},
             [],
         )
+        activity = self.client.get("/api/runner/status/?dashboard=1").json()["live_activity"]
+        self.assertEqual(Decimal(activity["open_contracts"]), 1)
+        self.assertEqual(activity["working_orders"], 0)
         settled = order.expires_at + timedelta(seconds=5)
         self.assertEqual(self.store.unresolved_settlement_tickers(settled), [TICKER])
         self.store.record_market_results([(TICKER, "no", settled)])
@@ -236,6 +246,7 @@ class LiveWorkflowTests(TestCase):
         activity = self.client.get("/api/runner/status/?dashboard=1").json()["live_activity"]
         self.assertEqual(activity["orders"][0]["settlement_outcome"], "no")
         self.assertTrue(activity["orders"][0]["settled_at"])
+        self.assertEqual(Decimal(activity["open_contracts"]), 0)
         self.assertEqual(Decimal(activity["realized_pnl"]), Decimal("-0.55"))
 
         winner = LiveOrder.objects.create(
@@ -284,6 +295,21 @@ class LiveWorkflowTests(TestCase):
         self.assertEqual(
             collected_fees({"commission": {"actual_commission": "0.00"}, "fees": []}), 0
         )
+
+    def test_reconciliation_timestamps_render_in_utc_under_a_local_timezone(self):
+        self.store.heartbeat()
+        self.request(mode="live")
+        generation, artifact = self.store.assignment()
+        order = self.intent(generation, artifact)
+        submitted = datetime(2026, 12, 1, 3, 55, 0, tzinfo=UTC)
+        paid = datetime(2026, 12, 1, 4, 0, 6, tzinfo=UTC)
+        LiveOrder.objects.filter(pk=order.pk).update(submitted_at=submitted)
+        self.store.record_broker_state({}, [("credit-utc", TICKER, Decimal(1), paid)])
+        with timezone.override("America/Chicago"):
+            response = self.client.get("/broker-reconciliation/")
+        self.assertContains(response, "2026-12-01 03:55:00")
+        self.assertContains(response, "2026-12-01 04:00:06")
+        self.assertNotContains(response, "2026-11-30 21:55:00")
 
     def test_daily_loss_latch_survives_lease_transfer(self):
         self.store.heartbeat()

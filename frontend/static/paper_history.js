@@ -39,7 +39,7 @@
     if (offset === 0) {
       rows.replaceChildren();
       shown = 0;
-      clear.disabled = !data.updated_at;
+      if (clear) clear.disabled = !data.updated_at;
     }
     for (const order of data.orders) { append(order); shown++; }
     nextOffset = data.next_offset;
@@ -50,7 +50,7 @@
   async function refresh() {
     if (!active) return;
     const requestGeneration = ++generation;
-    loading = true; more.disabled = true; clear.disabled = true; message.textContent = 'Loading paper history…';
+    loading = true; more.disabled = true; if (clear) clear.disabled = true; message.textContent = 'Loading paper history…';
     try { await fetchPage(0, requestGeneration); }
     catch (error) { if (requestGeneration === generation) { table.hidden = true; more.hidden = true; message.textContent = error.message; } }
     finally { if (requestGeneration === generation) { loading = false; more.disabled = false; } }
@@ -63,7 +63,7 @@
     catch (error) { if (requestGeneration === generation) message.textContent = error.message; }
     finally { if (requestGeneration === generation) { loading = false; more.disabled = false; } }
   });
-  clear.addEventListener('click', async () => {
+  clear?.addEventListener('click', async () => {
     if (!active || clear.disabled || loading) return;
     if (!window.confirm('Reset the paper account? This permanently deletes all paper history, pending orders, and open positions from Neon and restores starting cash. An enabled strategy can start placing new paper orders immediately.')) return;
     clear.disabled = true;
@@ -102,7 +102,7 @@
       generation++;
       loading = false;
       nextOffset = null;
-      clear.disabled = true;
+      if (clear) clear.disabled = true;
     }
   });
 })();

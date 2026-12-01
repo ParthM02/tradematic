@@ -52,7 +52,8 @@ test('portfolio displays available cash, position cost and realized strategy res
 
 test('live Dashboard displays strategy P&L and lists cash credits separately', async () => {
   const nodes = await render({requested:{mode:'live'}, live_activity:{
-    realized_pnl:'-0.45', net_realized_pnl:'-0.53', missing_fee_orders:0, filled_contracts:4, working_orders:0,
+    realized_pnl:'-0.45', net_realized_pnl:'-0.53', missing_fee_orders:0,
+    filled_contracts:4, open_contracts:'1.25', working_orders:0,
     orders:[{submitted_at:'2026-12-01T03:55:06Z', ticker:'ETH', strategy_name:'Test',
       strategy_version:2, side:'no', status:'FILLED', filled_quantity:1, quantity:1,
       filled_price:'0.77', settled_at:'2026-12-01T04:00:05Z', settlement_outcome:'yes',
@@ -61,6 +62,8 @@ test('live Dashboard displays strategy P&L and lists cash credits separately', a
   }});
   assert.equal(nodes['live-realized-pnl'].textContent, '-$0.45');
   assert.equal(nodes['live-net-realized-pnl'].textContent, '-$0.53');
+  assert.equal(nodes['live-open-contracts'].textContent, '1.25');
+  assert.equal(nodes['live-working-orders'].textContent, '0');
   assert.equal(nodes['live-orders'].children[0].children[7].textContent, '-$0.77');
   assert.equal(nodes['live-settlements'].children[0].children[2].textContent, '$4.00');
 });

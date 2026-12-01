@@ -5,6 +5,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from django.conf import settings
+
+from frontend.grading_demo import DEMO_CAPTURE
+from frontend.kaggle_snapshot import current_snapshot
 
 DATA = Path(__file__).resolve().parent.parent / "backend/data"
 SOURCES = [
@@ -13,9 +17,32 @@ SOURCES = [
 ]
 
 
+def replay_snapshot():
+    if settings.configured and settings.TRADEMATIC_DEMO_MODE:
+        return DEMO_CAPTURE
+    return current_snapshot()
+
+
+def replay_sources(duration="15m", snapshot=None):
+    if duration == "hourly":
+        legacy = [DATA / "pi_kaggle_refresh_20261119/parquet_hourly", DATA / "frontend_hourly"]
+        if snapshot is None and not all(
+            (legacy[1] / f"{name}.parquet").exists()
+            for name in ("markets", "settlements", "wb_quote")
+        ):
+            raise ValueError("Hourly data is missing. Fetch the Kaggle snapshot in Market Viewer.")
+    elif duration == "15m":
+        legacy = SOURCES
+    else:
+        raise ValueError("Invalid duration.")
+    if snapshot == DEMO_CAPTURE:
+        return [snapshot / "parquet"]
+    return [*legacy, snapshot / "parquet"] if snapshot else legacy
+
+
 def read_parts(name, columns, filters=None, sources=None):
     parts = []
-    for source in SOURCES if sources is None else sources:
+    for source in replay_sources(snapshot=replay_snapshot()) if sources is None else sources:
         path = source / f"{name}.parquet"
         if path.exists():
             parts.append(pd.read_parquet(path, columns=columns, filters=filters))
@@ -111,19 +138,8 @@ def coin(params, start, end):
 def prediction(params, start, end):
     asset = params["asset"]
     hourly = params["duration"] == "hourly"
-    if hourly and not all(
-        (DATA / "frontend_hourly" / f"{name}.parquet").exists()
-        for name in ("markets", "settlements", "wb_quote")
-    ):
-        raise ValueError(
-            "Hourly data cache is missing. Run the preparation command in frontend/README.md."
-        )
     prefix = f"KX{asset}D-" if hourly else f"KX{asset}15M-"
-    sources = (
-        [DATA / "pi_kaggle_refresh_20261119/parquet_hourly", DATA / "frontend_hourly"]
-        if hourly
-        else SOURCES
-    )
+    sources = replay_sources(params["duration"], snapshot=replay_snapshot())
     markets = read_parts("markets", ["ticker", "open_time", "close_time", "recv"], sources=sources)
     markets = markets[markets.ticker.str.startswith(prefix, na=False)].copy()
     markets["open_ms"] = (
@@ -234,6 +250,18 @@ def prediction(params, start, end):
     }
 
 
+def daily_sharpe(returns):
+    if len(returns) < 2:
+        return {"sharpe": None, "sharpe_reason": "Needs at least 2 daily returns"}
+    if min(returns) == max(returns):
+        return {"sharpe": None, "sharpe_reason": "Daily returns have zero volatility"}
+    volatility = np.std(returns, ddof=1)
+    return {
+        "sharpe": float(np.mean(returns) / volatility * np.sqrt(365)),
+        "sharpe_reason": None,
+    }
+
+
 def combine(results, capital, start, end):
     """Combine independent equal-capital asset sleeves at their observed timestamps."""
     sleeve = capital / len(results)
@@ -264,9 +292,6 @@ def combine(results, capital, start, end):
     returns = [
         daily[b] / daily[a] - 1 for a, b in itertools.pairwise(dates) if b == a + 1 and daily[a] > 0
     ]
-    sharpe = None
-    if len(returns) >= 2 and np.std(returns, ddof=1) > 0:
-        sharpe = float(np.mean(returns) / np.std(returns, ddof=1) * np.sqrt(365))
     wins = sum(r["wins"] for r in results)
     completed = sum(r["completed"] for r in results)
     return {
@@ -274,7 +299,7 @@ def combine(results, capital, start, end):
         "return_pct": (points[-1]["equity"] / capital - 1) * 100,
         "trades": sum(r["trades"] for r in results),
         "drawdown": drawdown,
-        "sharpe": sharpe,
+        **daily_sharpe(returns),
         "win_rate": 100 * wins / completed if completed else None,
         "detail": " | ".join(r["detail"] for r in results),
     }
