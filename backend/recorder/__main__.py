@@ -27,7 +27,7 @@ import time
 
 from . import autoupload, coinbase, exchange
 from .background import call as background_call
-from .config import REPO_ROOT, from_env, load_env_file
+from .config import DEFAULT_STRATEGY_POLL_SECONDS, REPO_ROOT, from_env, load_env_file
 from .discovery import Universe
 from .settlements import SettlementTracker
 from .writer import RecordWriter
@@ -256,7 +256,17 @@ async def _sleep(stop, seconds):
         pass
 
 
-async def main_async(cfg, use_webull, seconds, env_file=None, paper_strategy=False, paper_interval=900, paper_capital="10000", live_strategy=None, strategy_runner=False):
+async def main_async(
+    cfg,
+    use_webull,
+    seconds,
+    env_file=None,
+    paper_strategy=False,
+    paper_interval=DEFAULT_STRATEGY_POLL_SECONDS,
+    paper_capital="10000",
+    live_strategy=None,
+    strategy_runner=False,
+):
     """Runs until Ctrl-C / SIGTERM (or --seconds). Webull failures are handled in-process."""
     writer = RecordWriter(cfg.data_dir, level=cfg.zstd_level).start()
     workers = []
@@ -377,7 +387,14 @@ def main():
     mode.add_argument("--paper-strategy", action="store_true", help="enable the separate paper strategy worker")
     mode.add_argument("--strategy-runner", action="store_true", help="enable Dashboard-controlled paper and live execution")
     mode.add_argument("--live-strategy", type=UUID, metavar="VERSION_UUID", help="permit real orders for this saved version when Neon requests it")
-    p.add_argument("--strategy-poll-seconds", "--paper-poll-seconds", dest="paper_poll_seconds", type=int, default=900, help="Neon assignment poll interval (default 900 seconds)")
+    p.add_argument(
+        "--strategy-poll-seconds",
+        "--paper-poll-seconds",
+        dest="paper_poll_seconds",
+        type=int,
+        default=DEFAULT_STRATEGY_POLL_SECONDS,
+        help="Neon assignment poll interval (default %(default)s seconds)",
+    )
     p.add_argument("--paper-capital", default="10000", help="initial paper equity in USD (used only for a new ledger)")
     args = p.parse_args()
     if args.paper_poll_seconds < 1:

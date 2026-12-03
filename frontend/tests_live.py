@@ -9,7 +9,12 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from backend.recorder.live_broker import collected_fees, order_observation, order_payload
+from backend.recorder.live_broker import (
+    WebullBroker,
+    collected_fees,
+    order_observation,
+    order_payload,
+)
 from backend.recorder.live_store import LiveStore
 from backend.recorder.live_worker import LiveEngine, coordinate
 from backend.recorder.reconcile_webull import SnapshotError, refresh_requested_observation
@@ -296,6 +301,29 @@ class LiveWorkflowTests(TestCase):
             collected_fees({"commission": {"actual_commission": "0.00"}, "fees": []}), 0
         )
 
+    def test_settlement_credits_skip_invalid_symbols_and_keep_valid_rows(self):
+        broker = WebullBroker.__new__(WebullBroker)
+        broker.account = "event-account"
+        broker.client = SimpleNamespace(activity=SimpleNamespace(list_activities=lambda: None))
+        now = self.now.replace(microsecond=0)
+        valid = {
+            "activity_type": "EC_SETTLEMENT",
+            "id": "valid-credit",
+            "symbol": TICKER,
+            "currency": "USD",
+            "biz_time": now.isoformat(),
+            "net_amount": "1.20",
+        }
+        rows = [{**valid, "id": "invalid-credit", "symbol": None}, valid]
+        with (
+            patch("backend.recorder.live_broker.pages", return_value=rows),
+            self.assertLogs("recorder.live", level="WARNING") as logs,
+        ):
+            self.assertEqual(
+                list(broker.settlements(now)), [("valid-credit", TICKER, Decimal("1.20"), now)]
+            )
+        self.assertIn("Skipped 1 Webull settlement activities", logs.output[0])
+
     def test_reconciliation_timestamps_render_in_utc_under_a_local_timezone(self):
         self.store.heartbeat()
         self.request(mode="live")
@@ -399,3 +427,39 @@ class LiveWorkflowTests(TestCase):
         self.assertEqual(len(submitted), 1)
         order = LiveOrder.objects.get()
         self.assertEqual((order.status, order.filled_quantity), ("FILLED", Decimal(1)))
+
+    def test_cash_activity_failure_does_not_skip_live_account_checks(self):
+        self.store.heartbeat()
+        self.request(mode="live")
+        self.store.release()
+        stop, lost, feed_ready = threading.Event(), threading.Event(), threading.Event()
+        feed_ready.set()
+
+        def balances():
+            stop.set()
+            return {"buying_power": "25", "net_liquidation": "25"}
+
+        def settlements(_):
+            raise SnapshotError("http_401")
+
+        broker = SimpleNamespace(
+            account="event-account",
+            balances=balances,
+            settlements=settlements,
+            positions=list,
+            open_orders=list,
+        )
+        reports = queue.SimpleQueue()
+        with (
+            patch("backend.recorder.live_broker.WebullBroker", return_value=broker),
+            self.assertLogs("recorder.live", level="WARNING") as logs,
+        ):
+            timer = threading.Timer(1, stop.set)
+            timer.start()
+            try:
+                coordinate(queue.Queue(), reports, stop, lost, feed_ready, 60, str(self.version))
+            finally:
+                timer.cancel()
+        self.assertIn("Webull settlement credits will be retried (http_401)", logs.output[0])
+        self.assertIsNone(reports.get_nowait())
+        self.assertIsNotNone(reports.get_nowait())

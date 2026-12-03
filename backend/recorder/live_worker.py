@@ -185,7 +185,7 @@ def coordinate(pending, reports, stop, lost, feed_ready, interval, pinned_versio
                 if broker is None:
                     broker = WebullBroker()
                     store.bind(broker.account)
-                if time.monotonic() >= next_refresh:
+                if time.monotonic() >= min(next_poll, next_refresh):
                     reports.put(None)
                     current = None
                     blocked.clear()
@@ -201,7 +201,14 @@ def coordinate(pending, reports, stop, lost, feed_ready, interval, pinned_versio
                             return
                         observed[order.client_id] = broker.order(order)
                     settlement_due = time.monotonic() >= next_settlement
-                    settlements = list(broker.settlements(now)) if settlement_due else []
+                    settlements = []
+                    if settlement_due:
+                        try:
+                            # Cash credits feed the dashboard. Positions, balances and exact
+                            # order details are checked separately before new submissions.
+                            settlements = list(broker.settlements(now))
+                        except SnapshotError as exc:
+                            log.warning("Webull settlement credits will be retried (%s)", exc)
                     store.record_broker_state(observed, settlements)
                     if settlement_due:
                         tickers = store.unresolved_settlement_tickers(now)

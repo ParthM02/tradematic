@@ -12,6 +12,8 @@ from .config import from_env
 from .probe_webull import response_body
 from .reconcile_webull import SnapshotError, account_id, balance, pages, read, rows
 
+log = logging.getLogger("recorder.live")
+
 TERMINAL = {"FILLED", "CANCELED", "CANCELLED", "FAILED", "REJECTED", "EXPIRED"}
 WORKING = {"PENDING", "SUBMITTED", "ACCEPTED", "PARTIALLY_FILLED", "PARTIAL_FILLED", "WORKING"}
 TICKER = re.compile(r"[A-Z0-9.-]{1,96}")
@@ -233,12 +235,14 @@ class WebullBroker:
             5,
             time.sleep,
         )
+        invalid_symbols = 0
         for row in activities:
             if row.get("activity_type") != "EC_SETTLEMENT":
                 continue
             activity_id, ticker = row.get("id"), row.get("symbol")
             if not isinstance(ticker, str) or not TICKER.fullmatch(ticker):
-                raise SnapshotError("invalid_settlement_symbol")
+                invalid_symbols += 1
+                continue
             if isinstance(activity_id, bool) or not isinstance(activity_id, (str, int)):
                 raise SnapshotError("invalid_settlement_id")
             activity_id = str(activity_id)
@@ -255,3 +259,7 @@ class WebullBroker:
             except (KeyError, ValueError, TypeError, OverflowError, OSError):
                 raise SnapshotError("invalid_settlement_timestamp") from None
             yield activity_id, ticker, amount(row.get("net_amount")), occurred_at
+        if invalid_symbols:
+            log.warning(
+                "Skipped %d Webull settlement activities with invalid symbols", invalid_symbols
+            )

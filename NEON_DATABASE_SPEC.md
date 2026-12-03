@@ -27,7 +27,7 @@ and paper history. [Frontend setup](frontend/README.md)
 
 Saving creates a version. Activating a version or changing the mode updates the
 assignment generation. The Pi validates the named version and reports its
-loaded state separately. The default assignment poll interval is 900 seconds.
+loaded state separately. The default assignment poll interval is 60 seconds.
 Worker writes are checked against the active generation.
 
 The paper worker applies simulated orders, fills, and official settlements.

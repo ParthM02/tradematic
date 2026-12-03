@@ -36,7 +36,7 @@ install includes the database dependencies and omits the frontend packages.
 The recorder keeps recording with a single Webull quote stream. Enable the
 desired version in **Saved Strategies**, then turn on **Live trading** in the
 Dashboard and confirm. Switching it off requests paper trading for the same
-version. The worker checks activation every 900 seconds by default. Use
+version. The workers check activation every 60 seconds by default. Use
 `--strategy-poll-seconds 30` for a 30-second poll interval. **Pause strategy**
 blocks new submissions through the Neon assignment check. Open orders and
 positions remain at Webull.
@@ -49,6 +49,8 @@ and the reconciliation page's **Refresh Webull** request a read-only broker refr
 through the Pi. The Dashboard reports realized live P&L before and after fees,
 using Webull commission and fees for the latter once the charges are available.
 
+Cash settlement activity with an invalid contract symbol is skipped and logged.
+The runner retries unavailable cash activity on the next settlement refresh.
 Unknown submissions are checked by their original client order ID. An external open order or missing
 broker data pauses new orders until the account can be reconciled. A dropped
 quote feed that latches `feed_lost` requires a worker restart. Use HTTP-only
@@ -192,7 +194,7 @@ uv run --frozen --only-group recorder --only-group paper python -m backend.recor
 
 Apply the frontend database migrations before starting the worker. Configure the Neon
 connection using the project's existing secret handling; do not commit credentials.
-The worker polls the saved strategy assignment every 15 minutes. Starting paper equity
+The worker polls the saved strategy assignment every minute by default. Starting paper equity
 defaults to $10,000 and can be set with `--paper-capital` when the ledger is first
 created; the poll interval can be changed with `--paper-poll-seconds`. A local lock
 prevents this worker and the standalone runner from running together on the same Pi.

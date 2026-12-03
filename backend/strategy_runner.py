@@ -13,10 +13,10 @@ django.setup()
 from django.db import connection, transaction
 from django.utils import timezone
 
+from backend.recorder.config import DEFAULT_STRATEGY_POLL_SECONDS, REPO_ROOT
+from backend.recorder.paper_lock import runner_lock
 from frontend.models import Assignment, RunnerStatus
 from frontend.strategy_store import validate_version
-from backend.recorder.config import REPO_ROOT
-from backend.recorder.paper_lock import runner_lock
 
 
 def poll_once():
@@ -52,7 +52,10 @@ def poll_once():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--interval", type=int, default=900, help="poll interval in seconds; default 900"
+        "--interval",
+        type=int,
+        default=DEFAULT_STRATEGY_POLL_SECONDS,
+        help="poll interval in seconds (default %(default)s)",
     )
     parser.add_argument("--once", action="store_true", help="poll once and exit")
     args = parser.parse_args()

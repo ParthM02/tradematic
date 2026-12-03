@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_STRATEGY_POLL_SECONDS = 60
 
 DEFAULT_SERIES = ("KXBTC15M", "KXETH15M", "KXSOL15M", "KXBTCD", "KXETHD", "KXSOLD")
 DEFAULT_PRODUCTS = ("BTC-USD", "ETH-USD", "SOL-USD")

@@ -11,6 +11,8 @@ import threading
 import time
 from collections import Counter, deque
 
+from .config import DEFAULT_STRATEGY_POLL_SECONDS
+
 log = logging.getLogger("recorder.paper")
 
 PAPER_ERRORS = {
@@ -91,7 +93,7 @@ def maintain_paused_ledger(engine, now, settlement=None):
         engine.settle(settlement, now, update_risk=False)
 
 
-def run(events, lost, stop, interval=900, capital="10000", lock_path=None):
+def run(events, lost, stop, interval=DEFAULT_STRATEGY_POLL_SECONDS, capital="10000", lock_path=None):
     from backend.recorder.paper_lock import runner_lock
 
     # Django may change the child process timezone after logging is configured.
