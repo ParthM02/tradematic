@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block breadcrumb %}ORDERBOOK{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{% static 'orderbook.css' %}?v=20261220-6" />
+<div class="content viewer orderbook-page">
+  <div class="eyebrow">LIVE MARKET DATA <span> / </span> BYBIT</div>
+  <div class="title-row"><div><h1>Orderbook<span>.</span></h1><p>BTC spot and perpetuals · up to 200 price levels per side</p></div></div>
+  <div class="orderbook-charts">
+    <section class="panel"><h2>Spot price &amp; liquidity</h2><p id="rti-status" class="muted" role="status">CF BRTI: Connecting…</p><div class="market-controls"><fieldset id="spot-market" class="market-toggles"><legend>ACTIVE MARKETS</legend></fieldset><label class="liquidity-mode"><input type="checkbox" id="spot-average"> Average liquidity across selected books</label></div><canvas id="spot-chart" class="price-chart" aria-label="CF BRTI candles, selected spot midpoint average and order book liquidity levels"></canvas></section>
+    <section class="panel"><h2>Perpetual price &amp; liquidity</h2><div class="market-controls"><fieldset id="linear-market" class="market-toggles"><legend>ACTIVE MARKETS</legend></fieldset><label class="liquidity-mode"><input type="checkbox" id="linear-average"> Average liquidity across selected books</label></div><canvas id="linear-chart" class="price-chart" aria-label="Perpetual midpoint candles and order book liquidity levels"></canvas></section>
+  </div>
+  <p class="muted" style="margin:12px 0 24px">Spot candles show the CF Bitcoin Real Time Index (BRTI), grouped into five-second candles from received updates. The blue line and AVG marker show the equally weighted average of selected spot-book midpoints, sampled once per second. Perpetual candles show the selected books’ equally weighted average midpoint. Axis markers show each current midpoint. Horizontal lines show current displayed BTC summed or averaged across selected books in $10 price bands (a missing level counts as zero); green bids and red asks use independent brightness scales: each side’s largest visible level is brightest. Peak values are shown in BTC. USD, USDT and USDC prices are combined without conversion. Levels may disappear or change and do not guarantee support or resistance. History starts when this page opens.</p>
+  <section class="panel" style="margin-bottom:24px"><h2>Displayed liquidity flow</h2><p class="muted">Net displayed size change per second (BTC): green bids, pink asks. Includes additions, cancellations and fills; not trade volume. Coinbase covers its full book; Bybit covers up to 200 levels.</p><div id="flow-grid" class="orderbook-flow-grid"></div></section>
+  <div id="orderbooks"></div>
+  <template id="orderbook-template">
+    <details class="panel" style="padding:24px; overflow-x:auto; margin-bottom:12px">
+      <summary><strong class="book-summary"></strong> · <span class="book-status" role="status">Connecting…</span> · <span class="book-spread">Spread —</span></summary>
+
+      <div style="display:flex; gap:32px; flex-wrap:wrap">
+        <div style="flex:1; min-width:220px"><h3>Bids</h3><table style="width:100%; text-align:right"><thead><tr><th class="book-price"></th><th>Size (BTC)</th></tr></thead><tbody class="book-bids"></tbody></table></div>
+        <div style="flex:1; min-width:220px"><h3>Asks</h3><table style="width:100%; text-align:right"><thead><tr><th class="book-price"></th><th>Size (BTC)</th></tr></thead><tbody class="book-asks"></tbody></table></div>
+      </div>
+    </details>
+  </template>
+</div>
+<script src="{% static 'orderbook.js' %}?v=20261220-6"></script>
+{% endblock %}

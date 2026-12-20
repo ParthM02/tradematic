@@ -746,3 +746,7 @@ def builder_script(request):
         return JsonResponse({"source": source})
     except (ValueError, TypeError) as exc:
         return JsonResponse({"error": str(exc)}, status=400)
+
+
+def orderbook(request):
+    return render(request, "orderbook.html", {"active": "orderbook"})

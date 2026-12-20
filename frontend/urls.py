@@ -4,6 +4,7 @@ from frontend import views
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
+    path("orderbook/", views.orderbook, name="orderbook"),
     path("market-viewer/", views.market_viewer, name="market_viewer"),
     path("api/markets/", views.market_list, name="market_list"),
     path("api/market-series/", views.market_series, name="market_series"),

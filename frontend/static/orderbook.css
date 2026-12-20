@@ -1,0 +1,7 @@
+.orderbook-page{max-width:none}.orderbook-charts,.orderbook-flow-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.orderbook-charts .panel{min-width:0}.orderbook-charts select{margin:10px 0}.price-chart{display:block;width:100%;height:280px}.flow-chart{display:block;width:100%;height:170px}.flow-card{min-width:0;border:1px solid var(--line);padding:12px}.flow-card h3{font-size:14px}@media(max-width:1000px){.orderbook-charts,.orderbook-flow-grid{grid-template-columns:1fr}}
+
+.market-toggles{border:0;padding:0;margin:12px 0;display:flex;gap:8px;flex-wrap:wrap}.market-toggles legend{font-size:11px;letter-spacing:.1em;color:#98a79b}.market-toggles label{display:flex;align-items:center;gap:5px;font-size:12px;letter-spacing:0;color:#d0dcd1}.market-toggles input{width:auto;margin:0;accent-color:#b9f56c}
+
+.liquidity-mode{display:flex;align-items:center;gap:7px;margin:8px 0;font-size:12px;letter-spacing:0;color:#c5d1c8}.liquidity-mode input{width:auto;margin:0;accent-color:#b9f56c}
+
+.market-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.market-controls .liquidity-mode{margin-left:auto}
